@@ -69,7 +69,7 @@ The project aims to simplify scholarship management, improve access to education
 |---|---|---|
 | Hoang Thanh An | V202502760 | Project management, database design, and SQL |
 | Dang Gia Han | V202502987 | Authentication, student profiles, and applications |
-| Nguyen Thi Diệp Chi | V202502100 | Donor management, donations, and awards |
+| Nguyen Thi Diep Chi | V202502100 | Donor management, donations, and awards |
 | Ninh Thi Viet Ha | V202502329 | Frontend, dashboards, and reporting |
 
 All members will contribute to testing, documentation, and the final presentation.
