@@ -1,6 +1,6 @@
 # ScholarLink — Data Dictionary
 
-This dictionary describes the 31 tables declared in `01_schema.sql` for MySQL 8.0.16+ with InnoDB and utf8mb4. A dash denotes no explicit default. PK denotes a primary key, FK a foreign key and UQ a unique constraint. Each parenthesized group is one key. Foreign keys restrict parent deletion and updates unless a different action is shown.
+This dictionary describes the 33 tables declared in `01_schema.sql` for MySQL 8.0.16+ with InnoDB and utf8mb4. A dash denotes no explicit default. PK denotes a primary key, FK a foreign key and UQ a unique constraint. Each parenthesized group is one key. Foreign keys restrict parent deletion and updates unless a different action is shown.
 
 ## Scholarship capacity and offer responses
 
@@ -103,7 +103,7 @@ Login account; exactly one role.
 | UserID | `INT` | No | — | PK, AUTO | User account identifier |
 | Email | `VARCHAR(255)` | No | — | UQ | E-mail address |
 | FullName | `VARCHAR(120)` | No | — | — | Full name |
-| PasswordHash | `VARCHAR(255)` | No | — | — | Salted password hash, never plaintext |
+| PasswordHash | `VARCHAR(255)` | No | — | — | Argon2id encoded hash with individual salt, never plaintext |
 | Role | `ENUM('Applicant','Administrator')` | No | — | — | User role (in extracurricular_activity: position held) |
 | AccountStatus | `ENUM('Active','Suspended','Deactivated')` | No | 'Active' | — | Account state |
 
@@ -207,6 +207,11 @@ Applicant profile as submitted with one application.
 | Ethnicity | `VARCHAR(50)` | Yes | — | — | Ethnicity (sensitive) |
 | Religion | `VARCHAR(50)` | Yes | — | — | Religion (sensitive) |
 | PersonalEssay | `TEXT` | Yes | — | — | Personal essay |
+| IdentityNumberEncrypted | VARBINARY(64) | Yes | NULL | — | 16 bytes of AES-256-CBC ciphertext for 12 synthetic digits |
+| IdentityNumberIV | BINARY(16) | Yes | NULL | — | Random IV per encryption |
+| IdentityNumberMAC | BINARY(32) | Yes | NULL | — | HMAC-SHA256 over application ID, IV and ciphertext |
+
+The three identity fields must be present together or all NULL. Verify the MAC before decryption.
 
 - `CONSTRAINT fk_profile_version_ApplicationID FOREIGN KEY (ApplicationID) REFERENCES application (ApplicationID)`
 
@@ -561,3 +566,30 @@ Links test results to documents.
 - `PRIMARY KEY (TestResultID, DocumentID)`
 - `CONSTRAINT fk_test_result_document_TestResultID FOREIGN KEY (TestResultID) REFERENCES standardized_test_result (TestResultID) ON DELETE CASCADE`
 - `CONSTRAINT fk_test_result_document_DocumentID FOREIGN KEY (DocumentID) REFERENCES supporting_document (DocumentID)`
+
+## password_reset_token
+
+| Column | Type | Nullable | Default | Key | Description |
+|---|---|---|---|---|---|
+| ResetTokenID | BIGINT | No | AUTO_INCREMENT | PK | Reset request |
+| UserID | INT | No | — | FK → user.UserID | Registered account |
+| TokenHash | BINARY(32) | No | — | UQ | SHA-256 digest of a high-entropy random token |
+| CreatedAt | DATETIME | No | CURRENT_TIMESTAMP | — | Issue time |
+| ExpiresAt | DATETIME | No | — | — | Exactly 15 minutes after issue |
+| UsedAt | DATETIME | Yes | NULL | — | Redemption time in [CreatedAt, ExpiresAt) |
+
+Each account may have zero or more requests. The backend must consume tokens atomically and invalidate outstanding tokens on password change. Use UTC for all security timestamps.
+
+## security_event_log
+
+| Column | Type | Nullable | Default | Key | Description |
+|---|---|---|---|---|---|
+| EventID | BIGINT | No | AUTO_INCREMENT | PK | Event identifier |
+| UserID | INT | Yes | NULL | FK → user.UserID | Known account, otherwise NULL |
+| EventType | VARCHAR(50) | No | — | — | Nonblank event code |
+| EventResult | ENUM('Success','Failure') | No | — | — | Outcome |
+| TargetResource | VARCHAR(255) | Yes | NULL | — | Resource type and ID only |
+| IPAddress | VARCHAR(45) | Yes | NULL | — | IPv4 or IPv6 when available |
+| CreatedAt | DATETIME | No | CURRENT_TIMESTAMP | — | Event time |
+
+Each account may have zero or more events. Anonymous attempts have no linked account. Runtime writers should have append-only access.

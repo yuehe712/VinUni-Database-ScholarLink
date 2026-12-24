@@ -125,6 +125,14 @@ CREATE TABLE `profile_version` (
     Ethnicity VARCHAR(50) NULL,
     Religion VARCHAR(50) NULL,
     PersonalEssay TEXT NULL,
+    IdentityNumberEncrypted VARBINARY(64) NULL,
+    IdentityNumberIV BINARY(16) NULL,
+    IdentityNumberMAC BINARY(32) NULL,
+    CONSTRAINT ck_profile_identity_bundle CHECK (
+        (IdentityNumberEncrypted IS NULL AND IdentityNumberIV IS NULL AND IdentityNumberMAC IS NULL)
+        OR (IdentityNumberEncrypted IS NOT NULL AND IdentityNumberIV IS NOT NULL
+            AND IdentityNumberMAC IS NOT NULL AND OCTET_LENGTH(IdentityNumberEncrypted) = 16)
+    ),
     CONSTRAINT fk_profile_version_ApplicationID FOREIGN KEY (ApplicationID) REFERENCES `application` (ApplicationID)
 ) ENGINE=InnoDB;
 
@@ -383,4 +391,28 @@ CREATE TABLE `test_result_document` (
     PRIMARY KEY (TestResultID, DocumentID),
     CONSTRAINT fk_test_result_document_TestResultID FOREIGN KEY (TestResultID) REFERENCES `standardized_test_result` (TestResultID) ON DELETE CASCADE,
     CONSTRAINT fk_test_result_document_DocumentID FOREIGN KEY (DocumentID) REFERENCES `supporting_document` (DocumentID)
+) ENGINE=InnoDB;
+CREATE TABLE password_reset_token (
+    ResetTokenID BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    UserID INT NOT NULL,
+    TokenHash BINARY(32) NOT NULL,
+    CreatedAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    ExpiresAt DATETIME NOT NULL,
+    UsedAt DATETIME NULL,
+    CONSTRAINT uq_reset_digest UNIQUE (TokenHash),
+    CONSTRAINT fk_reset_user FOREIGN KEY (UserID) REFERENCES `user` (UserID),
+    CONSTRAINT ck_reset_ttl CHECK (ExpiresAt = DATE_ADD(CreatedAt, INTERVAL 15 MINUTE)),
+    CONSTRAINT ck_reset_use CHECK (UsedAt IS NULL OR (UsedAt >= CreatedAt AND UsedAt < ExpiresAt))
+) ENGINE=InnoDB;
+
+CREATE TABLE security_event_log (
+    EventID BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    UserID INT NULL,
+    EventType VARCHAR(50) NOT NULL,
+    EventResult ENUM('Success','Failure') NOT NULL,
+    TargetResource VARCHAR(255) NULL,
+    IPAddress VARCHAR(45) NULL,
+    CreatedAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_event_user FOREIGN KEY (UserID) REFERENCES `user` (UserID),
+    CONSTRAINT ck_event_type CHECK (CHAR_LENGTH(TRIM(EventType)) > 0)
 ) ENGINE=InnoDB;

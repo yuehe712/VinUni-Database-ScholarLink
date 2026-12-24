@@ -37,3 +37,15 @@ CREATE INDEX idx_scholarship_status_category
 -- User lookup by full name.
 CREATE INDEX idx_user_fullname
     ON `user` (FullName);
+
+-- Password reset token lookup by user and expiration.
+CREATE INDEX idx_reset_user_expiry
+    ON password_reset_token (UserID, ExpiresAt);
+
+-- Security event history by user and timestamp.
+CREATE INDEX idx_event_user_time
+    ON security_event_log (UserID, CreatedAt);
+
+-- Security event filtering by type and timestamp.
+CREATE INDEX idx_event_type_time
+    ON security_event_log (EventType, CreatedAt);
