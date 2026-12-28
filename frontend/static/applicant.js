@@ -1,0 +1,133 @@
+'use strict';
+const sections=['Personal details','Guardians','Education','Activities & awards','Essay & references','Documents','Major preferences','Review & submit'];
+let draft;
+const uploadMB = Number(document.documentElement.dataset.uploadMb) || 5;
+const docTypes={IdentityDocument:'Identity document',Transcript:'Transcript',CV:'CV',ActivityProof:'Activity evidence',Certificate:'Award certificate',TestScore:'Test score report'};
+const docLinks={ActivityProof:'activities',Certificate:'honors',TestScore:'tests'};
+function campus(){
+ // The two wings share the same windows and stepped roofline.
+ const windows=(x,y,n,spacing=17)=>Array.from({length:n},(_,i)=>`<path d="M${x+i*spacing} ${y}v-14a3 3 0 0 1 6 0v14z"/>`).join('');
+ const tree=x=>`<path d="M${x} 193v-8c-16 0-3-41 0-41s16 41 0 41v8"/>`;
+ const wing=`<path d="M37 192v-72h27v-9h38v9h68v72zM32 120h142M34 127h140M37 155h137M60 111h46M71 111v-7h24v7"/>
+ ${windows(46,150,7)}${windows(46,179,7)}
+ <path d="M134 190v-82h8V98h23v10h7v82zM130 108h45m-41 6h38M150 127v16m6-16v16M150 159v16m6-16v16"/>`;
+ return `<svg class="campus" viewBox="0 0 500 205" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+ <circle cx="322" cy="85" r="57" fill="#ffdba2" stroke="none" opacity=".78"/>
+ <path d="M78 81h68m-54-6q2-9 13-6 15-22 31 6h6M351 61h69m-58-5q6-11 16-7 12-16 27 6h8M166 39q6-5 13 3 4-8 13-6M139 54q5-3 10 2 5-6 11-4"/>
+ <g fill="#f8fbff">${wing}<g transform="translate(500) scale(-1 1)">${wing}</g>
+ <path d="M250 8v31m-5-27 5-6 5 6-5 5zM240 51l4-12h12l4 12v11h-20zM237 51h26m-16 4v5m6-5v5M234 64h32v18h-32zM245 82V72q5-6 10 0v10"/>
+ <path d="M195 109V93h12V82h86v11h12v16zM202 82h96M190 93h120m-101-5h20m42 0h20M211 100h78M167 191v-81h166v81zM163 109h174m-170 6h166m-166 26h166"/>
+ ${windows(178,137,9)}${windows(178,168,2)}${windows(297,168,2)}
+ <path d="M207 188v-41h86v41zM204 147h92m-87 6h82M239 188v-24h22v24m-11-24v24"/>
+ ${[214,228,267,281].map(x=>`<path d="M${x} 153v35h5v-35"/>`).join('')}
+ <path d="M204 188h92v5h-92zM197 193h106v5H197zM16 193h468M85 198h69m167 0h89"/>
+ ${[32,55,113,141,177,323,359,387,445,468].map(tree).join('')}</g></svg>`;
+}
+function checklist(a){
+ const errors=issues(a),n=7-new Set(errors.map(x=>x.i)).size;
+ return block('Application checklist',`<div class="pad"><progress value="${n}" max="7"></progress>${sections.slice(0,7).map((name,i)=>row(name,'',button(errors.some(e=>e.i===i)?'Complete':'Ready','part:'+i,errors.some(e=>e.i===i)?'right':'circle','textbtn'))).join('')}</div>`,`<small>${n} of 7 ready</small>`);
+}
+function portal(){
+ const a=mine(),user=me.name.split(' ').pop();
+ const title=!a?'Start your application':a.status==='Draft'?'Continue application':'View application';
+ const desc=!a?'Choose your majors and prepare your application.':a.status==='Draft'?'Complete your profile and rank your preferred majors.':'Track your application and view your admission decision.';
+ const control=!a?button(title,'create','plus','btn primary',isOpen(current())?'':'disabled'):button(title,'go:application','file','btn primary');
+ if(page==='overview')return `<div class="welcome"><div><small>UNDERGRADUATE ADMISSIONS  ·  ${esc(current().name)}</small><h1>Welcome, ${esc(user)}!</h1><p>${desc}</p>${control}</div>${campus()}</div>
+ <div class="two">${a?.status==='Draft'?checklist(a):a?progressCard(a):block('Application','<div class="pad">'+empty('No application in this intake.')+'</div>')}
+ <div class="stack top">${block('Admission period','<div class="pad">'+row(current().name,dateStr(current().start)+' – '+dateStr(current().end),badge(current().status))+(current().rounds||[]).map(r=>row(r.name,dateStr(r.start)+' – '+dateStr(r.end),isWindow(current(),r.id)?badge('Open'):'' )).join('')+'</div>')}
+ ${block('Admission offer','<div class="pad">'+(a?.offer?.issued?row(major(a.offer.major).name,'Scholarship · '+a.offer.rate+'%',button('View offer','go:offer','arrow','textbtn')):'<p>Once an offer is issued, you can respond here before the deadline.</p>')+'</div>')}</div></div>`;
+ if(page==='offer')return heading('Admission offer')+block('Decision','<div class="pad">'+offerDetails(a||{})+'</div>');
+ if(!a)return heading(page==='profile'?'My profile':'Application')+block('No application for '+current().name,'<div class="pad stack"><p>'+(isOpen(current())?'Create a draft to edit your profile.':'This admission period is closed.')+'</p><div>'+control+'</div></div>');
+ if(a.status!=='Draft')return heading(page==='profile'?'My profile':'Application #'+a.id,'Submitted on '+dateStr(a.submitted)+'. Your submitted information is locked.',badge(labelStatus(a)))+
+ (page==='profile'?'':progressCard(a))+block('Submitted profile','<div class="pad">'+profileSummary(a)+'</div>');
+ if(!draft||draft.id!==a.id)draft=clone(a);
+ return editor(draft);
+}
+function progressCard(a){
+ const states=[['Submitted','Application received'],['UnderReview','Form review'],['Interview','Interview'],['Offered','Admission offer']];
+ const ix=states.findIndex(([k])=>k===a.status);
+ return block('Application progress',`<div class="pad stack">${ix<0?row(titleOf(a.status),a.history?.[a.history.length-1]?.reason||'This application is closed.'):states.map(([s,n],i)=>row(n,s==='Interview'&&a.when?'Form passed · '+dateStr(a.when,true):'',i<ix?badge('Verified','Complete'):i===ix?badge(labelStatus(a)):badge('Upcoming'))).join('')}
+ <div>${a.status==='Offered'?button('View offer','go:offer','mail','btn primary'):ix>=0?button('Withdraw application','askWithdraw','','btn danger'):''}</div></div>`,'');
+}
+function profileSummary(a){
+ const p=a.profile;
+ const fieldPairs=[['Full name',p.name],...(p.identityMask?[['Synthetic ID',p.identityMask]]:[]),['Email',p.email],['Preferred name',p.preferred],['Gender',p.gender],['Phone',p.phone],['Ethnicity',p.ethnicity],['Religion',p.religion],['Current address',p.address],['Permanent address',p.permanent],['High school',[p.school,p.city,p.country].filter(Boolean).join(', ')],['Curriculum',p.curriculum]];
+ return `<div class="stack"><div>${a.prefs.map((id,i)=>row((i+1)+'. '+major(id).name,college(major(id).college).code)).join('')}</div>
+ <div class="grid">${fieldPairs.map(x=>kv(...x)).join('')}</div>
+ ${[['Guardians','guardians'],['Academic records','grades'],['Activities','activities'],['Awards','honors'],['Test scores','tests'],['References','refs'],['Documents','docs']].map(([n,k])=>p[k]?.length?`<div><h3>${n}</h3>${p[k].map(x=>row(x.name||(k==='grades'?'Grade '+x.grade+' · Semester '+x.term:n),k==='grades'?x.gpa+' / '+x.scale:k==='docs'?docTypes[x.type]:Object.entries(x).filter(([key,v])=>!['id','name','file','key','link'].includes(key)&&v).map(([key,v])=>key+': '+v).join(' · '))).join('')}</div>`:'').join('')}
+ ${kv('Personal statement',p.essay)}</div>`;
+}
+function repeating(p,key,label,renderItem,limit=Infinity,min=0){
+ return `<section class="stack"><div class="between"><h3>${label}</h3>${p[key].length<limit?button('Add','add:'+key,'plus','btn sm'):''}</div>
+ ${p[key].map((x,i)=>{
+ const path=field=>key+'.'+i+'.'+field;
+ const field=(k,t,type='text',attr='')=>input(path(k),t,x[k],type,attr);
+ const select=(k,t,list)=>selectField(path(k),t,[['','Select…'],...list],x[k]);
+ return `<div class="subcard stack"><div class="between"><b>${key==='guardians'?(i?'Secondary':'Primary')+' guardian':'Entry '+(i+1)}</b>${i>=min?button('Remove','remove:'+key+':'+i,'close','textbtn'):''}</div><div class="grid">${renderItem(field,select,x,path)}</div></div>`}).join('')}</section>`;
+}
+function docEditor(p){
+ return `<div class="stack"><p>Attach your ID, transcript and CV. Link supporting evidence to each activity, award and test. Use synthetic PDF, JPEG or PNG files only (up to ${uploadMB} MB each).</p>
+ ${demo?'<div class="callout">Practice mode keeps file contents in this tab. Only the file names and links survive a reload.</div>':''}
+ <div>${p.docs.map((d,i)=>row(d.name,docTypes[d.type]+(d.link!=null?' · '+p[docLinks[d.type]]?.[d.link]?.name:''),mini('close','remove:docs:'+i,'Remove document'))).join('')}</div>
+ <div class="grid">${selectField('docType','Document type',Object.entries(docTypes),'IdentityDocument','id="docType"')}<div id="linkTo"></div></div>
+ <label>Choose a file<input id="upload" type="file" accept=".pdf,.jpg,.jpeg,.png"></label></div>`;
+}
+function prefsEditor(a){
+ const list=availableMajors(current());
+ return `<p>Rank up to three different majors. Your first choice has the highest priority.</p>
+ ${current().rounds?.length?selectField('round','Application round',[['','Select an open round'],...choices(current().rounds.filter(isOpen))],a.round):''}
+ ${[0,1,2].map(i=>selectField('pref.'+i,'Choice '+(i+1)+(i?' (optional)':''),[['','Select a major'],...list.filter(m=>m.id===a.prefs[i]||!a.prefs.includes(m.id)).map(m=>[m.id,college(m.college).code+' · '+m.name])],a.prefs[i],i>a.prefs.length?'disabled':'')).join('')}`;
+}
+function formPage(a){
+ const p=a.profile, f=(k,t,type='text',attr='')=>input(k,t,p[k],type,attr);
+ const repeat=(...args)=>repeating(p,...args);
+ switch(part){
+ case 0:return '<div class="grid">'+f('name','Full name','text','maxlength="120"')+f('preferred','Preferred name (optional)')+f('email','Contact email','email')+f('phone','Phone number','tel')+selectField('gender','Gender',[['','Select…'],'Female','Male','Other','Undisclosed'],p.gender)+f('ethnicity','Ethnicity')+f('religion','Religion (optional)')+f('address','Current address')+f('permanent','Permanent address')+(demo?'':f('identity','Synthetic ID (optional)'+(p.identityMask?' · saved '+p.identityMask:''),'password','inputmode="numeric" maxlength="12" autocomplete="off" placeholder="12 test digits only"'))+'</div>';
+ case 1:return repeat('guardians','Parents and guardians',(f,s,x)=>f('name','Full name')+f('relation','Relationship')+f('email','Email','email')+f('phone','Phone number','tel')+f('job','Job role')+s('employee','Vingroup employee',['No','Yes'])+(x.employee==='Yes'?f('company','Vingroup institution'):''),2,1);
+ case 2:return '<div class="grid">'+f('school','High school')+f('country','Country')+f('city','City')+f('curriculum','Curriculum')+'</div>'+repeat('grades','Academic records',(f,s)=>s('grade','Grade',[9,10,11,12])+s('term','Semester',[1,2])+f('gpa','GPA','number','min="0" step=".01"')+f('scale','GPA scale','number','min=".01" max="99.99" step=".01"'),Infinity,1);
+ case 3:return repeat('activities','Extracurricular activities',(f,s,x,path)=>f('name','Activity')+f('org','Organization')+f('role','Role')+f('start','Start date','date')+f('end','End date (optional)','date')+area(path('description'),'Description',x.description)+area(path('achievements'),'Achievements',x.achievements))+
+ repeat('honors','Awards and honors',(f,s,x,path)=>f('name','Award name')+f('org','Issuer')+f('date','Date received','date')+s('level','Level',['School','District','Provincial','National','International'])+area(path('description'),'Significance',x.description))+
+ repeat('tests','Test results and certifications',(f,s)=>f('name','Test or certification')+f('score','Score or level')+f('date','Obtained','date')+f('expiry','Expiry (optional)','date'));
+ case 4:return area('essay','Personal statement',p.essay,'id="essay" placeholder="Describe your achievements, long-term commitments and aspirations."')+'<small id="wordcount">'+words(p.essay)+' / 400 words</small>'+repeat('refs','References',(f)=>f('name','Full name')+f('org','Organization')+f('position','Position')+f('relation','Relationship')+f('email','Email','email')+f('phone','Phone (optional)','tel'));
+ case 5:return docEditor(p);
+ case 6:return prefsEditor(a);
+ case 7:return (issues(a).length?'<div class="stack callout"><b>Before you submit</b>'+issues(a).map(x=>button(x.msg,'part:'+x.i,'right','textbtn')).join('')+'</div>':'<div class="callout">Your application is ready for review. Submission will lock your profile and preferences.</div>')+profileSummary(a);
+ }
+}
+function editor(a){
+ return heading('Your application',current().name+' · Draft #'+a.id,button('Save draft','save','check'))+
+ `<div class="editor"><div class="steps card">${sections.map((s,i)=>`<button data-act="part:${i}" class="${part===i?'active':''}"><span>${i+1}</span>${s}</button>`).join('')}</div>
+ ${block(sections[part],`<form id="editor" data-form="editor" class="pad stack" novalidate>${formPage(a)}<div class="error" role="alert"></div><div class="between">${part?button('Previous','part:'+(part-1),'back'):'<span></span>'}
+ ${part===7?button('Submit application','askSubmit','check','btn primary',issues(a).length?'disabled':''):submit('Save & continue')}</div></form>`,`<small>Step ${part+1} of 8</small>`)}
+ </div>`;
+}
+function updateDraft(el){
+ const [k,i,key]=el.name.split('.');
+ if(!k||k==='docType'||k==='docLink')return;
+ if(k==='pref'){draft.prefs[+i]=+el.value;draft.prefs=draft.prefs.filter(Boolean);render();return}
+ if(k==='round'){draft.round=+el.value;return}
+ if(key)draft.profile[k][+i][key]=el.value;else draft.profile[k]=el.value;
+ if(key==='employee'){if(el.value!=='Yes')draft.profile.guardians[+i].company='';render()}
+ if(k==='essay')$('#wordcount').textContent=words(el.value)+' / 400 words';
+}
+function removeItem(key,i){
+ const p=draft.profile;p[key].splice(i,1);
+ p.docs=p.docs.filter(d=>docLinks[d.type]!==key||d.link!==i);
+ for(const d of p.docs)if(docLinks[d.type]===key&&d.link>i)d.link--;
+ render();
+}
+async function uploadFile(file){
+ if(!file)return;
+ ensure(['application/pdf','image/jpeg','image/png'].includes(file.type)&&file.size<=uploadMB*1024*1024&&file.size>0,`Use a non-empty PDF, JPEG or PNG up to ${uploadMB} MB.`);
+ const type=$('#docType').value,k=docLinks[type],link=k?Number($('#docLink').value):null;
+ ensure(!k||draft.profile[k][link],'Add the related activity, award or test first.');
+ let key;
+ if(demo){key=Date.now()+'-'+draft.profile.docs.length;demoFiles.set(key,file)}
+ else{
+   const data=new FormData();data.append('file',file);
+   const r=await fetch('./api/cases/'+draft.id+'/files',{method:'POST',body:data,headers:{'X-CSRF-Token':db.csrf}});
+   ensure(r.status!==413,`Choose a file up to ${uploadMB} MB.`);
+   const result=await r.json();ensure(r.ok,result.message||'The file could not be uploaded.');key=result.key;
+ }
+ draft.profile.docs.push({key,type,name:file.name,link});render();toast('File added. Save your draft to keep this entry.');
+}
