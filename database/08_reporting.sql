@@ -1,132 +1,223 @@
--- Apply only once to the isolated copy after 01–07.
-ALTER TABLE college ADD COLUMN ShortCode VARCHAR(12) NULL UNIQUE,
-  ADD COLUMN ActiveFlag BOOLEAN NOT NULL DEFAULT TRUE;
-UPDATE college SET ShortCode=ELT(CollegeID,'CBM','CECS','CHS','CAS') WHERE CollegeID BETWEEN 1 AND 4;
-ALTER TABLE scholarship ADD COLUMN StartsOn DATE NULL, ADD COLUMN EndsOn DATE NULL,
-  ADD COLUMN Archived BOOLEAN NOT NULL DEFAULT FALSE,
-  ADD CONSTRAINT ck_scholarship_dates CHECK (StartsOn IS NULL OR EndsOn IS NULL OR EndsOn>=StartsOn);
-ALTER TABLE supporting_document MODIFY DocumentType
-  ENUM('Transcript','Certificate','TestScore','ActivityProof','IdentityDocument','CV') NOT NULL;
-ALTER TABLE standardized_test_result MODIFY TestName VARCHAR(80) NOT NULL;
+-- ScholarLink | MySQL 8.0.16+
+-- Run after 01-07 with SELECT access to the four rpt_ views from 07_security.sql.
+-- Select the target schema first. For the standard group installation, use USE scholarlink;
+-- The web installer creates a separate schema. Select it to report on live web data.
+-- This file reads aggregates only. It neither installs nor depends on 08_portal.sql.
 
-CREATE TABLE admission_round (
- RoundID INT PRIMARY KEY AUTO_INCREMENT,
- AdmissionPeriodID INT NOT NULL,
- RoundName VARCHAR(100) NOT NULL,
- OpeningDate DATE NOT NULL, ClosingDate DATE NOT NULL,
- Status ENUM('Planned','Open','Closed') NOT NULL,
- FOREIGN KEY (AdmissionPeriodID) REFERENCES admission_period(AdmissionPeriodID),
- UNIQUE(AdmissionPeriodID,RoundName), CHECK(ClosingDate>=OpeningDate)
-) ENGINE=InnoDB;
-INSERT INTO admission_round(AdmissionPeriodID,RoundName,OpeningDate,ClosingDate,Status)
- SELECT AdmissionPeriodID,'Main round',OpeningDate,ClosingDate,Status FROM admission_period;
+-- Optional filters. NULL includes all values. Examples refer to the group seed.
+-- The core reporting views aggregate all rounds. Capacity is shared within each intake.
+SET @period_id  = NULL;  -- 3 selects intake 2026-2027.
+SET @college_id = NULL;  -- 2 selects Engineering and Computer Science.
+SET @major_id   = NULL;  -- 4 selects Computer Science. Does not restrict shared slots.
+SET @merit_id   = NULL;  -- Merit tier for report 6 only.
+SET @slot_scholarship_id = NULL;  -- ScholarshipID for report 7 only, e.g. 1 or 2.
+SET @trend_end  = NULL;  -- Last day for report 2, e.g. '2026-12-20'. NULL uses latest activity.
 
-CREATE TABLE web_case (
- ApplicationID INT PRIMARY KEY,
- RoundID INT NULL,
- Curriculum VARCHAR(120) NULL,
- DraftData JSON NULL,
- Revision INT NOT NULL DEFAULT 0,
- Prepared BOOLEAN NOT NULL DEFAULT FALSE,
- FOREIGN KEY(ApplicationID) REFERENCES application(ApplicationID),
- FOREIGN KEY(RoundID) REFERENCES admission_round(RoundID)
-) ENGINE=InnoDB;
-INSERT INTO web_case(ApplicationID,RoundID)
- SELECT a.ApplicationID,r.RoundID FROM application a JOIN admission_round r USING(AdmissionPeriodID);
+-- 1. Intake overview. Aggregate each source before joining to avoid multiplying totals.
+-- Applications use the first choice. Offers use the selected major, which may differ.
+-- Acceptance is the current number accepted divided by ALL issued offers.
+WITH applications AS (
+    SELECT AdmissionPeriodID, AcademicYear,
+           SUM(TotalSubmittedApplications) AS Applications,
+           SUM(SubmittedStatusCount + UnderReviewCount) AS ReviewQueue
+    FROM rpt_admission_statistics
+    WHERE (@period_id IS NULL OR AdmissionPeriodID = @period_id)
+      AND (@college_id IS NULL OR CollegeID = @college_id)
+      AND (@major_id IS NULL OR MajorID = @major_id)
+    GROUP BY AdmissionPeriodID, AcademicYear
+),
+offers AS (
+    SELECT AdmissionPeriodID, AcademicYear,
+           SUM(TotalIssuedOffers) AS Issued,
+           SUM(AcceptedOffers) AS Accepted,
+           SUM(PendingOffers) AS AwaitingResponse
+    FROM rpt_acceptance_rate
+    WHERE (@period_id IS NULL OR AdmissionPeriodID = @period_id)
+      AND (@college_id IS NULL OR CollegeID = @college_id)
+      AND (@major_id IS NULL OR MajorID = @major_id)
+    GROUP BY AdmissionPeriodID, AcademicYear
+),
+intakes AS (
+    SELECT AdmissionPeriodID, AcademicYear FROM applications
+    UNION
+    SELECT AdmissionPeriodID, AcademicYear FROM offers
+)
+SELECT i.AdmissionPeriodID, i.AcademicYear,
+       COALESCE(a.Applications, 0) AS Applications,
+       COALESCE(a.ReviewQueue, 0) AS ReviewQueue,
+       COALESCE(o.Issued, 0) AS OffersIssued,
+       COALESCE(o.Accepted, 0) AS OffersAccepted,
+       COALESCE(o.AwaitingResponse, 0) AS AwaitingResponse,
+       ROUND(100.0 * o.Accepted / NULLIF(o.Issued, 0), 2) AS AcceptancePct
+FROM intakes i
+LEFT JOIN applications a USING (AdmissionPeriodID, AcademicYear)
+LEFT JOIN offers o USING (AdmissionPeriodID, AcademicYear)
+ORDER BY i.AcademicYear, i.AdmissionPeriodID;
 
-CREATE TABLE web_file (
- FileKey CHAR(48) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
- ApplicationID INT NOT NULL,
- OriginalName VARCHAR(160) NOT NULL,
- MediaType VARCHAR(64) NOT NULL,
- FileBytes MEDIUMBLOB NOT NULL,
- AddedAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
- FOREIGN KEY(ApplicationID) REFERENCES application(ApplicationID),
- CHECK (OCTET_LENGTH(FileBytes) BETWEEN 1 AND 5242880)
-) ENGINE=InnoDB;
+-- 2. Activity over 14 days, 12 Monday-based weeks, 12 months and 3 calendar years.
+-- Retain empty dates and offer-only dates. Each frequency covers the same events.
+-- Read the frequencies separately. Each cumulative total starts at its first bucket.
+-- The last bucket ends on the selected day. Outcomes reflect their current status.
+WITH RECURSIVE seq (n) AS (
+    SELECT 0
+    UNION ALL
+    SELECT n + 1 FROM seq WHERE n < 13
+),
+activity AS (
+    SELECT SubmissionDate AS ActivityDate, TotalSubmittedApplications AS Applications,
+           0 AS Approvals, 0 AS Issued, 0 AS Accepted
+    FROM rpt_admission_statistics
+    WHERE (@period_id IS NULL OR AdmissionPeriodID = @period_id)
+      AND (@college_id IS NULL OR CollegeID = @college_id)
+      AND (@major_id IS NULL OR MajorID = @major_id)
 
-CREATE TABLE web_session (
- SessionHash BINARY(32) PRIMARY KEY, UserID INT NOT NULL,
- LastSeen DATETIME NOT NULL, FOREIGN KEY(UserID) REFERENCES `user`(UserID),
- INDEX(LastSeen)
-) ENGINE=InnoDB;
-CREATE TABLE web_attempt (
- Bucket BINARY(32) PRIMARY KEY, StartedAt DATETIME NOT NULL, Attempts INT NOT NULL
-) ENGINE=InnoDB;
--- Keep one sign-in enabled review desk for new applications in the teaching instance.
-CREATE TABLE web_reviewer (
- UserID INT PRIMARY KEY, FOREIGN KEY (UserID) REFERENCES administrator(UserID)
-) ENGINE=InnoDB;
-INSERT INTO web_reviewer(UserID) VALUES(1);
+    UNION ALL
 
-DELIMITER $$
-CREATE TRIGGER web_submission_gate BEFORE UPDATE ON application FOR EACH ROW
-BEGIN
- IF OLD.Status='Draft' AND NEW.Status='Submitted' THEN
-   IF NOT EXISTS (
-     SELECT 1 FROM web_case c JOIN admission_round r ON r.RoundID=c.RoundID
-     WHERE c.ApplicationID=OLD.ApplicationID AND c.Prepared=TRUE
-       AND r.AdmissionPeriodID=OLD.AdmissionPeriodID AND r.Status='Open'
-       AND CURRENT_DATE BETWEEN r.OpeningDate AND r.ClosingDate FOR SHARE
-   ) THEN
-     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Save a complete application in an open round';
-   END IF;
- END IF;
-END$$
-CREATE TRIGGER web_finish_submission AFTER UPDATE ON application FOR EACH ROW
-BEGIN
- IF OLD.Status='Draft' AND NEW.Status='Submitted' THEN
-   UPDATE web_case SET Prepared=FALSE, DraftData=NULL WHERE ApplicationID=NEW.ApplicationID;
-   DELETE FROM web_file WHERE ApplicationID=NEW.ApplicationID
-    AND NOT EXISTS (SELECT 1 FROM supporting_document d
-      WHERE d.ApplicationID=NEW.ApplicationID AND d.FileReference=web_file.FileKey);
- END IF;
-END$$
-CREATE TRIGGER web_award_dates BEFORE INSERT ON scholarship_award FOR EACH ROW
-BEGIN
- IF NOT EXISTS(SELECT 1 FROM scholarship WHERE ScholarshipID=NEW.ScholarshipID
-    AND Archived=FALSE AND (StartsOn IS NULL OR StartsOn<=CURRENT_DATE)
-    AND (EndsOn IS NULL OR EndsOn>=CURRENT_DATE) FOR SHARE) THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Scholarship outside active dates';
- END IF;
-END$$
-DELIMITER ;
+    SELECT ApprovalDate, 0, OfferCount, 0, 0
+    FROM rpt_discount_distribution
+    WHERE (@period_id IS NULL OR AdmissionPeriodID = @period_id)
+      AND (@college_id IS NULL OR CollegeID = @college_id)
+      AND (@major_id IS NULL OR MajorID = @major_id)
 
--- Aggregate daily facts retain round and selected vs first-choice attribution.
-CREATE SQL SECURITY DEFINER VIEW web_submissions AS
- SELECT a.AdmissionPeriodID AS intake, w.RoundID AS round_id, m.CollegeID AS college,
- p.MajorID AS major, DATE(a.SubmittedAt) AS dt, a.Status AS state, COUNT(*) AS n
- FROM application a JOIN web_case w USING(ApplicationID)
- JOIN application_preference p USING(ApplicationID) JOIN major m USING(MajorID)
- WHERE p.PreferenceRank=1 AND a.SubmittedAt IS NOT NULL
- GROUP BY a.AdmissionPeriodID,w.RoundID,m.CollegeID,p.MajorID,DATE(a.SubmittedAt),a.Status;
-CREATE SQL SECURITY DEFINER VIEW web_offer_totals AS
- SELECT a.AdmissionPeriodID AS intake,w.RoundID AS round_id,m.CollegeID AS college,
- p.MajorID AS major,DATE(o.IssuedAt) AS dt,COUNT(*) AS n,SUM(o.OfferStatus='Accepted') AS accepted
- FROM admission_offer o JOIN application a USING(ApplicationID)
- JOIN web_case w USING(ApplicationID) JOIN application_preference p ON o.PreferenceID=p.PreferenceID
- JOIN major m ON m.MajorID=p.MajorID WHERE o.IssuedAt IS NOT NULL
- GROUP BY a.AdmissionPeriodID,w.RoundID,m.CollegeID,p.MajorID,DATE(o.IssuedAt);
-CREATE SQL SECURITY DEFINER VIEW web_discounts AS
- SELECT s.AdmissionPeriodID AS intake,w.RoundID AS round_id,s.CollegeID AS college,
- s.SelectedMajorID AS major,DATE(s.ApprovedAt) AS dt,s.ApprovedDiscountPercent AS rate,
- COALESCE(t.ids,'') AS ids,COUNT(*) AS n
- FROM vw_admission_offer_summary s JOIN web_case w USING(ApplicationID)
- LEFT JOIN (SELECT OfferID,GROUP_CONCAT(ScholarshipID ORDER BY ScholarshipID) AS ids
-            FROM scholarship_award GROUP BY OfferID) t USING(OfferID)
- GROUP BY s.AdmissionPeriodID,w.RoundID,s.CollegeID,s.SelectedMajorID,DATE(s.ApprovedAt),
- s.ApprovedDiscountPercent,COALESCE(t.ids,'');
-CREATE SQL SECURITY DEFINER VIEW web_offers AS SELECT * FROM vw_admission_offer_summary;
+    UNION ALL
 
-DELIMITER $$
-CREATE PROCEDURE web_lock_draft(IN uid INT, IN aid INT)
-SQL SECURITY DEFINER
-BEGIN
- DECLARE own INT;
- SELECT a.ApplicantID INTO own FROM application a JOIN applicant p USING(ApplicantID)
- JOIN `user` u ON u.UserID=p.UserID
- WHERE a.ApplicationID=aid AND a.Status='Draft' AND p.UserID=uid AND u.AccountStatus='Active' FOR UPDATE;
- IF own IS NULL THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Draft unavailable or already submitted'; END IF;
- SELECT own AS applicant;
-END$$
-DELIMITER ;
+    SELECT IssueDate, 0, 0, TotalIssuedOffers, AcceptedOffers
+    FROM rpt_acceptance_rate
+    WHERE (@period_id IS NULL OR AdmissionPeriodID = @period_id)
+      AND (@college_id IS NULL OR CollegeID = @college_id)
+      AND (@major_id IS NULL OR MajorID = @major_id)
+),
+daily AS (
+    SELECT ActivityDate, SUM(Applications) AS Applications,
+           SUM(Approvals) AS Approvals, SUM(Issued) AS Issued, SUM(Accepted) AS Accepted
+    FROM activity
+    GROUP BY ActivityDate
+),
+anchor_day AS (
+    SELECT COALESCE(CAST(@trend_end AS DATE), MAX(ActivityDate), CURRENT_DATE) AS EndDay
+    FROM daily
+),
+bucket_starts AS (
+    SELECT 'Daily' AS Frequency, EndDay, DATE_SUB(EndDay, INTERVAL n DAY) AS StartDay
+    FROM anchor_day CROSS JOIN seq
+    UNION ALL
+    SELECT 'Weekly', EndDay,
+           DATE_SUB(DATE_SUB(EndDay, INTERVAL WEEKDAY(EndDay) DAY), INTERVAL n WEEK)
+    FROM anchor_day CROSS JOIN seq WHERE n < 12
+    UNION ALL
+    SELECT 'Monthly', EndDay,
+           DATE_SUB(CAST(DATE_FORMAT(EndDay, '%Y-%m-01') AS DATE), INTERVAL n MONTH)
+    FROM anchor_day CROSS JOIN seq WHERE n < 12
+    UNION ALL
+    SELECT 'Annual', EndDay, DATE_SUB(MAKEDATE(YEAR(EndDay), 1), INTERVAL n YEAR)
+    FROM anchor_day CROSS JOIN seq WHERE n < 3
+),
+buckets AS (
+    SELECT Frequency, StartDay,
+           COALESCE(
+               DATE_SUB(LEAD(StartDay) OVER (PARTITION BY Frequency ORDER BY StartDay),
+                        INTERVAL 1 DAY),
+               EndDay
+           ) AS LastDay
+    FROM bucket_starts
+)
+SELECT b.Frequency, b.StartDay, b.LastDay,
+       COALESCE(SUM(d.Applications), 0) AS Applications,
+       SUM(COALESCE(SUM(d.Applications), 0)) OVER (
+           PARTITION BY b.Frequency ORDER BY b.StartDay ROWS UNBOUNDED PRECEDING
+       ) AS RunningApplications,
+       COALESCE(SUM(d.Approvals), 0) AS OffersApproved,
+       COALESCE(SUM(d.Issued), 0) AS OffersIssued,
+       COALESCE(SUM(d.Accepted), 0) AS OffersAccepted,
+       ROUND(100.0 * SUM(d.Accepted) / NULLIF(SUM(d.Issued), 0), 2) AS AcceptancePct
+FROM buckets b
+LEFT JOIN daily d ON d.ActivityDate BETWEEN b.StartDay AND b.LastDay
+GROUP BY b.Frequency, b.StartDay, b.LastDay
+ORDER BY FIELD(b.Frequency, 'Daily', 'Weekly', 'Monthly', 'Annual'), b.StartDay;
+
+-- 3. Current application status by college. Each submitted case occupies one state.
+-- Drafts are excluded. These counts describe the current queue, not historical transitions.
+SELECT AdmissionPeriodID, AcademicYear, CollegeID, CollegeName,
+       SUM(TotalSubmittedApplications) AS Applications,
+       SUM(SubmittedStatusCount) AS AwaitingReview,
+       SUM(UnderReviewCount) AS UnderReview,
+       SUM(InterviewCount) AS Interview,
+       SUM(OfferedCount) AS Offered,
+       SUM(RejectedCount) AS Rejected,
+       SUM(WithdrawnCount) AS Withdrawn
+FROM rpt_admission_statistics
+WHERE (@period_id IS NULL OR AdmissionPeriodID = @period_id)
+  AND (@college_id IS NULL OR CollegeID = @college_id)
+  AND (@major_id IS NULL OR MajorID = @major_id)
+GROUP BY AdmissionPeriodID, AcademicYear, CollegeID, CollegeName
+ORDER BY AcademicYear, CollegeID;
+
+-- 4. First-choice demand. Rank and share are calculated within each filtered intake.
+WITH demand AS (
+    SELECT AdmissionPeriodID, AcademicYear, CollegeName, MajorID, MajorName,
+           SUM(TotalSubmittedApplications) AS FirstChoices
+    FROM rpt_admission_statistics
+    WHERE (@period_id IS NULL OR AdmissionPeriodID = @period_id)
+      AND (@college_id IS NULL OR CollegeID = @college_id)
+      AND (@major_id IS NULL OR MajorID = @major_id)
+    GROUP BY AdmissionPeriodID, AcademicYear, CollegeName, MajorID, MajorName
+)
+SELECT AcademicYear, CollegeName, MajorID, MajorName, FirstChoices,
+       DENSE_RANK() OVER (
+           PARTITION BY AdmissionPeriodID ORDER BY FirstChoices DESC
+       ) AS DemandRank,
+       ROUND(100.0 * FirstChoices / NULLIF(
+           SUM(FirstChoices) OVER (PARTITION BY AdmissionPeriodID), 0
+       ), 2) AS SharePct
+FROM demand
+ORDER BY AcademicYear, DemandRank, MajorID;
+
+-- 5. Offer outcomes by offered major. Weight rates by issue volume.
+-- Pending, accepted, declined and expired offers together equal all issued offers.
+SELECT AdmissionPeriodID, AcademicYear, CollegeName, MajorID, MajorName,
+       SUM(TotalIssuedOffers) AS OffersIssued,
+       SUM(AcceptedOffers) AS Accepted,
+       SUM(DeclinedOffers) AS Declined,
+       SUM(ExpiredOffers) AS Expired,
+       SUM(PendingOffers) AS Pending,
+       ROUND(100.0 * SUM(AcceptedOffers) / NULLIF(SUM(TotalIssuedOffers), 0), 2)
+           AS AcceptancePct
+FROM rpt_acceptance_rate
+WHERE (@period_id IS NULL OR AdmissionPeriodID = @period_id)
+  AND (@college_id IS NULL OR CollegeID = @college_id)
+  AND (@major_id IS NULL OR MajorID = @major_id)
+GROUP BY AdmissionPeriodID, AcademicYear, CollegeName, MajorID, MajorName
+ORDER BY AcademicYear, OffersIssued DESC, MajorID;
+
+-- 6. Approved tuition coverage by merit tier and final percentage.
+-- Each offer counts once even if several encouragement awards are combined.
+-- A missing merit tier can still include a subsidy or encouragement scholarship.
+SELECT AdmissionPeriodID, AcademicYear, MeritScholarshipID,
+       COALESCE(MeritScholarshipName, 'No merit tier') AS MeritTier,
+       ApprovedDiscountPercent AS TuitionCoveragePct,
+       SUM(OfferCount) AS ApprovedOffers,
+       SUM(CASE WHEN OfferStatus = 'Accepted' THEN OfferCount ELSE 0 END) AS AcceptedOffers,
+       SUM(CASE WHEN DiscountCheckStatus <> 'Valid' THEN OfferCount ELSE 0 END) AS NeedsCheck,
+       ROUND(100.0 * SUM(OfferCount) / NULLIF(
+           SUM(SUM(OfferCount)) OVER (PARTITION BY AdmissionPeriodID), 0
+       ), 2) AS ShareOfApprovalsPct
+FROM rpt_discount_distribution
+WHERE (@period_id IS NULL OR AdmissionPeriodID = @period_id)
+  AND (@college_id IS NULL OR CollegeID = @college_id)
+  AND (@major_id IS NULL OR MajorID = @major_id)
+  AND (@merit_id IS NULL OR MeritScholarshipID = @merit_id)
+GROUP BY AdmissionPeriodID, AcademicYear, MeritScholarshipID,
+         MeritScholarshipName, ApprovedDiscountPercent
+ORDER BY AcademicYear, TuitionCoveragePct DESC, MeritTier;
+
+-- 7. Limited scholarship capacity. Slots are shared across majors and rounds.
+-- Reserved slots await a response. Consumed slots belong to accepted offers.
+SELECT AdmissionPeriodID, AcademicYear, CollegeID, CollegeName,
+       ScholarshipID, ScholarshipName, MaxSlots, ReservedSlots, ConsumedSlots,
+       AvailableSlots, CommitmentRate AS CommittedPct,
+       ROUND(100.0 * ConsumedSlots / NULLIF(MaxSlots, 0), 2) AS UsedPct
+FROM rpt_scholarship_slot_availability
+WHERE (@period_id IS NULL OR AdmissionPeriodID = @period_id)
+  AND (@college_id IS NULL OR CollegeID = @college_id)
+  AND (@slot_scholarship_id IS NULL OR ScholarshipID = @slot_scholarship_id)
+ORDER BY AcademicYear, AvailableSlots, CollegeID, ScholarshipID;
