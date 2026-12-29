@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
-"""ScholarLink Phase 3 — isolated MySQL 8 only. See test_results.md.
+"""ScholarLink Phase 3 — disposable MySQL 8/26. See test_results.md.
 --init installs original 00–07 into an EMPTY, disposable instance.
 --run executes the registered tests and writes a redacted Markdown run report.
+--run --simulate-open-window enables a scoped session clock for P03B/C04B
+outside the annual opening window. Start the disposable server with
+--sysdate-is-now and --skip-log-bin; never use these settings on the main DB.
 Never point this script at the main or web database. Reinitialize a fresh instance for every run.
 """
 import argparse
 import collections
 import concurrent.futures
+from contextlib import contextmanager
 import datetime as dt
 import decimal
 import getpass
@@ -102,7 +106,7 @@ def init():
     config={"server":server,"passwords":{},"keys":{k:secrets.token_hex(32) for k in ("aes","mac","lookup")}}
     try:
         version=scalar(root,"SELECT VERSION()")
-        check(version.startswith(("8.", "26.")) and "MariaDB" not in version,"MySQL 8 required")
+        check(version.startswith(("8.", "26.")) and "MariaDB" not in version,"MySQL 8 or 26 required")
         check(scalar(root,"SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name NOT IN ('mysql','sys','performance_schema','information_schema')")==0,"instance is not empty")
         check(scalar(root,"SELECT COUNT(*) FROM mysql.user WHERE User LIKE 'scholarlink\\_%'")==0,"role collision")
         for statement in statements(source("00_accounts.sql")):
@@ -127,8 +131,11 @@ def init():
         print("Installed core, saved private test configuration:",CONFIG)
     finally: root.close()
 class Suite:
-    def __init__(self,config):
+    def __init__(self,config,simulate_open_window=False):
         self.config=config
+        self.simulate_open_window=simulate_open_window
+        self.clock_epoch=None
+        self.clock_note=""
         self.db={r:connect(config,r) for r in ROLES}
         self.o=self.db["owner"]
         self.a=self.db["applicant"]
@@ -212,12 +219,81 @@ class Suite:
         return call(self.d,"sp_approve_offer",self.admin,app,pref,json.dumps(list(awards)),1)[0][0]["OfferID"]
     def status(self,app): return self.s("SELECT Status FROM application WHERE ApplicationID=%s",app)
     def offerstatus(self,offer): return self.s("SELECT OfferStatus FROM admission_offer WHERE OfferID=%s",offer)
+    def verify_submission_clock(self):
+        """Fail before running any tests if the requested clock cannot be used."""
+        if not self.simulate_open_window:return
+        today=self.s("SELECT DATE(SYSDATE())")
+        if dt.date(today.year,3,15)<=today<=dt.date(today.year,8,15):return
+        equal(self.s("SELECT @@GLOBAL.log_bin"),0,"Simulated clock requires --skip-log-bin on the disposable instance")
+        # Use a known timestamp to prove SYSDATE obeys the session clock for every relevant role.
+        probe=dt.date(2001,6,15)
+        epoch=int(dt.datetime(2001,6,15,12,tzinfo=dt.timezone(dt.timedelta(hours=7))).timestamp())
+        for c in (self.o,self.a,self.d):
+            query(c,"SET SESSION timestamp=%s",(epoch,))
+            try:
+                equal(scalar(c,"SELECT DATE(SYSDATE())"),probe,
+                      "Session clock ineffective; start disposable mysqld with --sysdate-is-now")
+            finally:
+                query(c,"SET SESSION timestamp=DEFAULT")
+    @contextmanager
+    def open_submission_window(self):
+        """Use real time when possible; otherwise future June 15 in a new synthetic intake.
+        No schema edits, clock privileges or global clock changes. Reset every session.
+        """
+        today=self.s("SELECT DATE(SYSDATE())")
+        if not dt.date(today.year,3,15)<=today<=dt.date(today.year,8,15):
+            if not self.simulate_open_window:
+                raise Skip("outside admission window; use --simulate-open-window on a disposable server started with --sysdate-is-now")
+            # Never backdate a draft's audit timestamps or reuse a seeded intake for simulation.
+            year=today.year if today.month<6 else today.year+1
+            while self.s("SELECT COUNT(*) FROM admission_period WHERE AcademicYear=%s",f"{year}-{year+1}"):
+                year+=1
+            check(year<=2037,"synthetic date exceeds portable MySQL timestamp range")
+            today=dt.date(year,6,15)
+            local=dt.timezone(dt.timedelta(hours=7))
+            self.clock_epoch=int(dt.datetime.combine(today,dt.time(12),local).timestamp())
+            self.clock_note=f"Simulated workflow date {today} (UTC+07:00; session clock only)"
+        else:
+            self.clock_note=f"Actual workflow date {today} (UTC+07:00)"
+        old_status=None
+        period=None
+        touched=[]
+        try:
+            if self.clock_epoch is not None:
+                for c in (self.o,self.a,self.d):
+                    query(c,"SET SESSION timestamp=%s",(self.clock_epoch,))
+                    touched.append(c)
+                    equal(scalar(c,"SELECT DATE(SYSDATE())"),today,
+                          "Session clock ineffective; start disposable mysqld with --sysdate-is-now")
+            year=f"{today.year}-{today.year+1}"
+            pr=self.q("SELECT AdmissionPeriodID,Status FROM admission_period WHERE AcademicYear=%s",year)
+            if pr:
+                period=pr[0]["AdmissionPeriodID"];old_status=pr[0]["Status"]
+                call(self.d,"sp_save_admission_period",self.admin,period,year,"Open")
+            else:
+                period=call(self.d,"sp_save_admission_period",self.admin,None,year,"Open")[0][0]["AdmissionPeriodID"]
+            call(self.d,"sp_set_period_major",self.admin,period,self.major,1)
+            equal(self.s("SELECT COUNT(*) FROM admission_period WHERE AdmissionPeriodID=%s AND Status='Open' AND %s BETWEEN OpeningDate AND ClosingDate",period,today),1)
+            yield period,today
+        finally:
+            try:
+                if period is not None:
+                    call(self.d,"sp_save_admission_period",self.admin,period,year,old_status or "Closed")
+            finally:
+                self.clock_epoch=None
+                # All modified connections must be reset, even after an assertion failure.
+                for c in touched:
+                    query(c,"SET SESSION timestamp=DEFAULT")
     def race(self,operations):
         barrier=threading.Barrier(len(operations))
         def run(op):
             role,proc,args=op
             import mysql.connector
             with connect(self.config,role) as c:
+                if self.clock_epoch is not None:
+                    query(c,"SET SESSION timestamp=%s",(self.clock_epoch,))
+                    equal(scalar(c,"SELECT UNIX_TIMESTAMP(SYSDATE())"),self.clock_epoch,
+                          "Race connection did not use the simulated clock")
                 barrier.wait(timeout=12)
                 try: call(c,proc,*args);return 0
                 except mysql.connector.Error as e: return e.errno
@@ -247,7 +323,7 @@ def installation(s):
         ("04_views.sql",r"VIEW (vw_[a-z_]+)","SELECT TABLE_NAME FROM information_schema.views WHERE table_schema='scholarlink' AND table_name LIKE 'vw\\_%'","TABLE_NAME"),
         ("05_procedures.sql",r"CREATE PROCEDURE (sp_[a-z_]+)","SELECT ROUTINE_NAME FROM information_schema.routines WHERE routine_schema='scholarlink' AND routine_name LIKE 'sp\\_%'","ROUTINE_NAME"),
         ("06_triggers.sql",r"CREATE TRIGGER (trg_[a-z_]+)","SELECT TRIGGER_NAME FROM information_schema.triggers WHERE trigger_schema='scholarlink'","TRIGGER_NAME"),
-        ("07_security.sql",r"PROCEDURE (sec_[a-z_]+)\\(","SELECT ROUTINE_NAME FROM information_schema.routines WHERE routine_schema='scholarlink' AND routine_name LIKE 'sec\\_%'","ROUTINE_NAME")]:
+        ("07_security.sql",r"PROCEDURE (sec_[a-z_]+)\(","SELECT ROUTINE_NAME FROM information_schema.routines WHERE routine_schema='scholarlink' AND routine_name LIKE 'sec\\_%'","ROUTINE_NAME")]:
         equal({r[column] for r in s.q(sql)},set(re.findall(pattern,source(file))),file+" inventory")
 @test("I02","BR08,BR11,BR22,BR28,NFR09","seed","Independent counts and acceptance rate","1500 apps, 3 periods, 10 waitlists, 316 issued, 239 accepted, 15 approved, 75.63%")
 def seed(s):
@@ -383,21 +459,20 @@ def create_application(s):
 def submit_closed(s):
     u,a,_=s.filled();h=s.s("SELECT COUNT(*) FROM application_status_history WHERE ApplicationID=%s",a)
     denied(lambda:call(s.a,"sp_submit_application",u,a));equal(s.status(a),"Draft");equal(s.s("SELECT COUNT(*) FROM application_status_history WHERE ApplicationID=%s",a),h)
-@test("P03B","BR03,BR05,BR08-10","sp_submit_application","Real server date within current opening window; test missing CV and valid submit","Missing CV denied; complete application submitted and assigned")
+@test("P03B","BR03,BR05,BR08-10","sp_submit_application","Open admission window (actual or explicitly simulated); missing CV and valid submit","Missing CV denied; complete application submitted and assigned")
 def submit_open(s):
-    today=s.s("SELECT DATE(SYSDATE())")
-    if not dt.date(today.year,3,15)<=today<=dt.date(today.year,8,15):raise Skip("server date outside annual submission window; no clock override")
-    year=f"{today.year}-{today.year+1}"
-    pr=s.q("SELECT AdmissionPeriodID FROM admission_period WHERE AcademicYear=%s",year)
-    period=pr[0]["AdmissionPeriodID"] if pr else call(s.d,"sp_save_admission_period",s.admin,None,year,"Open")[0][0]["AdmissionPeriodID"]
-    call(s.d,"sp_save_admission_period",s.admin,period,year,"Open");call(s.d,"sp_set_period_major",s.admin,period,s.major,1)
-    u,a,_=s.filled(period)
-    s.x("DELETE FROM supporting_document WHERE ApplicationID=%s AND DocumentType='CV'",a)
-    denied(lambda:call(s.a,"sp_submit_application",u,a))
-    equal(s.status(a),"Draft")
-    s.x("INSERT INTO supporting_document(ApplicationID,DocumentType,FileReference) VALUES(%s,'CV',%s)",a,f"phase3/{s.tag}/{a}/newcv")
-    call(s.a,"sp_submit_application",u,a);equal(s.status(a),"Submitted")
-    equal(s.s("SELECT COUNT(*) FROM application WHERE ApplicationID=%s AND AssignedAdminID IS NOT NULL AND DATE(SubmittedAt)=%s",a,today),1)
+    with s.open_submission_window() as (period,today):
+        u,a,_=s.filled(period)
+        before=s.q("SELECT * FROM application WHERE ApplicationID=%s",a)
+        history=s.q("SELECT * FROM application_status_history WHERE ApplicationID=%s",a)
+        s.x("DELETE FROM supporting_document WHERE ApplicationID=%s AND DocumentType='CV'",a)
+        denied(lambda:call(s.a,"sp_submit_application",u,a),message="Exactly one CV")
+        equal(s.q("SELECT * FROM application WHERE ApplicationID=%s",a),before)
+        equal(s.q("SELECT * FROM application_status_history WHERE ApplicationID=%s",a),history)
+        s.x("INSERT INTO supporting_document(ApplicationID,DocumentType,FileReference) VALUES(%s,'CV',%s)",a,f"phase3/{s.tag}/{a}/newcv")
+        call(s.a,"sp_submit_application",u,a);equal(s.status(a),"Submitted")
+        equal(s.s("SELECT COUNT(*) FROM application WHERE ApplicationID=%s AND AssignedAdminID IS NOT NULL AND DATE(SubmittedAt)=%s",a,today),1)
+        equal(s.s("SELECT COUNT(*) FROM application_status_history WHERE ApplicationID=%s AND NewStatus='Submitted'",a),1)
 @test("P03C","BR03,BR05,BR08-10","sp_submit_application","Test missing identity, excessive essay, nonconsecutive rank and missing mandatory documents","Every invalid submission remains Draft; no history side effects")
 def submit_negative(s):
     u,a,_=s.filled()
@@ -492,7 +567,15 @@ def approval(s):
     equal(s.s("SELECT COUNT(*) FROM admission_offer WHERE ApplicationID=%s",a),0)
     o=s.approve(a);equal(s.s("SELECT ApprovedDiscountPercent FROM admission_offer WHERE OfferID=%s",o),35)
     equal(s.s("SELECT COUNT(*) FROM scholarship_award WHERE OfferID=%s",o),0)
-    denied(lambda:call(s.d,"sp_approve_offer",s.admin,a,p,"[]",1))
+    before=s.q("SELECT * FROM admission_offer WHERE ApplicationID=%s",a)
+    awards=s.q("SELECT * FROM scholarship_award WHERE OfferID=%s",o)
+    history=s.q("SELECT * FROM application_status_history WHERE ApplicationID=%s",a)
+    state=s.status(a)
+    denied(lambda:call(s.d,"sp_approve_offer",s.admin,a,p,"[]",1),(1062,))
+    equal(s.q("SELECT * FROM admission_offer WHERE ApplicationID=%s",a),before)
+    equal(s.q("SELECT * FROM scholarship_award WHERE OfferID=%s",o),awards)
+    equal(s.q("SELECT * FROM application_status_history WHERE ApplicationID=%s",a),history)
+    equal(s.status(a),state)
 @test("P13","BR20-24","sp_issue_offer","Wrong actor, insufficient slot, then successful issue","No partial allocation; deadline exactly 14 days; status Offered")
 def issue(s):
     sid,slot=s.limited(0);_,a=s.passed();o=s.approve(a,[sid])
@@ -654,7 +737,7 @@ def search(s):
     args=[s.admin,None,None,None,None,None,None,None,None,None,None,"SubmittedAt","DESC"]
     rs=call(s.d,"sec_admin_search",*args)[0];check(rs and all(r["AssignedAdminID"]==s.admin for r in rs))
     args[1]="\' OR 1=1 --";equal(call(s.d,"sec_admin_search",*args)[0],[])
-    args[1]=None;args[11]="Email; DROP TABLE user";denied(lambda:call(s.d,"sec_admin_search",*args))
+    args[1]=None;args[11]="Email; DROP TABLE x";denied(lambda:call(s.d,"sec_admin_search",*args),message="Invalid search filter or sort")
     args[11]="SubmittedAt";args[7]="Waitlist";rs=call(s.d,"sec_admin_search",*args)[0]
     check(all(r["Outcome"]=="Waitlist" and r["ApplicationStatus"]=="Interview" for r in rs))
 @test("S06","BR04,FR03,FR04","sec_catalogue_core;sec_applicant_catalogue;sec_admin_catalogue","Catalogue role filtering and private helper denial","Applicant sees active majors only; admin sees scholarship data")
@@ -863,15 +946,15 @@ def race_duplicate(s):
     a=s.s("SELECT ApplicationID FROM application WHERE ApplicantID=%s AND AdmissionPeriodID=%s",u,s.period)
     equal(s.s("SELECT COUNT(*) FROM profile_version WHERE ApplicationID=%s",a),1)
     equal(s.s("SELECT COUNT(*) FROM application_status_history WHERE ApplicationID=%s",a),1)
-@test("C04B","BR08-10,BR24","sp_submit_application","Concurrent duplicate submission on same complete draft within actual open window","Exactly one submitted transition")
+@test("C04B","BR08-10,BR24","sp_submit_application","Concurrent duplicate submission on one complete draft during an actual or simulated open window","Exactly one submitted transition")
 def race_submit(s):
-    today=s.s("SELECT DATE(SYSDATE())")
-    if not dt.date(today.year,3,15)<=today<=dt.date(today.year,8,15):raise Skip("server outside real submission window")
-    p=s.s("SELECT AdmissionPeriodID FROM admission_period WHERE AcademicYear=%s",f"{today.year}-{today.year+1}")
-    u,a,_=s.filled(p)
-    codes=s.race([("applicant","sp_submit_application",(u,a))]*2)
-    equal(codes.count(0),1);equal(s.status(a),"Submitted")
-    equal(s.s("SELECT COUNT(*) FROM application_status_history WHERE ApplicationID=%s AND NewStatus='Submitted'",a),1)
+    with s.open_submission_window() as (p,today):
+        u,a,_=s.filled(p)
+        codes=s.race([("applicant","sp_submit_application",(u,a))]*2)
+        equal(codes.count(0),1);check(all(c in (0,1644,1213) for c in codes))
+        equal(s.status(a),"Submitted")
+        equal(s.s("SELECT COUNT(*) FROM application WHERE ApplicationID=%s AND AssignedAdminID IS NOT NULL AND DATE(SubmittedAt)=%s",a,today),1)
+        equal(s.s("SELECT COUNT(*) FROM application_status_history WHERE ApplicationID=%s AND NewStatus='Submitted'",a),1)
 @test("C05","BR12,BR19,BR24","sp_reassign_application;sp_approve_offer","Race reassignment and approval after final Pass","Reassignment denied; original actor approves")
 def race_reassign(s):
     _,a=s.passed();p=s.s("SELECT PreferenceID FROM application_preference WHERE ApplicationID=%s",a)
@@ -998,7 +1081,10 @@ def main():
     group=p.add_mutually_exclusive_group(required=True);group.add_argument("--init",action="store_true");group.add_argument("--run",action="store_true");group.add_argument("--list",action="store_true");group.add_argument("--constraints",action="store_true")
     p.add_argument("--isolated",action="store_true",help="confirm dedicated disposable instance, never the main database")
     p.add_argument("--output",type=Path)
+    p.add_argument("--simulate-open-window",action="store_true",
+                   help="allow session clock for P03B/C04B only; requires disposable mysqld --sysdate-is-now")
     args=p.parse_args()
+    if args.simulate_open_window and not args.run:p.error("--simulate-open-window requires --run")
     if args.list:
         for tid,refs,obj,scenario,expected,_ in TESTS: print(f"{tid}: {obj} — {scenario}")
         return 0
@@ -1009,15 +1095,19 @@ def main():
     config=json.loads(CONFIG.read_text())
     if args.constraints:return constraint_run(config,args.output or ROOT/"tests"/"phase3_constraints_run.md")
     args.output=args.output or ROOT/"tests"/"phase3_run.md"
-    suite=Suite(config)
+    suite=Suite(config,args.simulate_open_window)
     try:
         equal(suite.s("SELECT @@server_uuid"),config["server_uuid"],"instance identity mismatch")
         equal(suite.s("SELECT COUNT(*) FROM application"),1500,"fresh seed required: recreate instance")
         equal(suite.s("SELECT COUNT(*) FROM `user` WHERE Email LIKE '%@phase3.invalid'"),0,"tests already ran: recreate instance")
-        env=f"MySQL {suite.s('SELECT VERSION()')}; server date {suite.s('SELECT DATE(SYSDATE())')}; workflow UTC+07:00; separate role connections"
+        suite.verify_submission_clock()
+        env=f"MySQL {suite.s('SELECT VERSION()')}; server date {suite.s('SELECT DATE(SYSDATE())')}; workflow UTC+07:00; separate role connections; scoped submission-clock opt-in: {args.simulate_open_window}"
         results=[]
         for tid,refs,obj,scenario,expected,fn in sorted(TESTS,key=lambda t: (0 if t[0].startswith("I") else 1,TESTS.index(t))):
-            try:fn(suite);actual="All coded assertions passed";status="PASS"
+            suite.clock_note=""
+            try:
+                fn(suite);actual="All coded assertions passed";status="PASS"
+                if suite.clock_note:actual+="; "+suite.clock_note
             except Skip as e:actual=str(e);status="SKIP"
             except Exception as e:
                 # Only controlled assertion text or MySQL error number, never raw SQL/error payload.
