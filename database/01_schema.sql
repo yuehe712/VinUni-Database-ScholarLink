@@ -1,4 +1,4 @@
--- ScholarLink physical schema (MySQL 8.0.16+). Run order: 01 -> 02 -> 03.
+-- ScholarLink finalized core schema (MySQL 8.0.16+, InnoDB), 33 tables.
 -- To rebuild from scratch (deletes all data): DROP DATABASE scholarlink;
 CREATE DATABASE IF NOT EXISTS scholarlink CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 USE scholarlink;
@@ -26,7 +26,12 @@ CREATE TABLE `admission_period` (
     Status ENUM('Planned','Open','Closed') NOT NULL DEFAULT 'Planned',
     CONSTRAINT uq_admission_period_AcademicYear UNIQUE (AcademicYear),
     CONSTRAINT ck_admission_period_1 CHECK (ClosingDate >= OpeningDate),
-    CONSTRAINT ck_admission_period_2 CHECK (AcademicYear REGEXP '^[0-9]{4}-[0-9]{4}$')
+    CONSTRAINT ck_admission_period_2 CHECK (AcademicYear REGEXP '^[0-9]{4}-[0-9]{4}$'),
+    CONSTRAINT ck_admission_period_3 CHECK (MONTH(OpeningDate)=3 AND DAYOFMONTH(OpeningDate)=15
+        AND MONTH(ClosingDate)=8 AND DAYOFMONTH(ClosingDate)=15
+        AND YEAR(OpeningDate)=YEAR(ClosingDate)
+        AND YEAR(OpeningDate)=CAST(SUBSTRING(AcademicYear,1,4) AS UNSIGNED)
+        AND CAST(SUBSTRING(AcademicYear,6,4) AS UNSIGNED)=YEAR(OpeningDate)+1)
 ) ENGINE=InnoDB;
 
 CREATE TABLE `admission_period_major` (
@@ -61,6 +66,17 @@ CREATE TABLE `user` (
 CREATE TABLE `applicant` (
     UserID INT NOT NULL PRIMARY KEY,
     ApplicantID INT NOT NULL,
+    IdentityNumberEncrypted VARBINARY(80) NULL,
+    IdentityNumberIV BINARY(16) NULL,
+    IdentityNumberMAC BINARY(32) NULL,
+    IdentityNumberLookupHMAC BINARY(32) NULL,
+    CONSTRAINT ck_applicant_identity_bundle CHECK (
+        (IdentityNumberEncrypted IS NULL AND IdentityNumberIV IS NULL AND IdentityNumberMAC IS NULL AND IdentityNumberLookupHMAC IS NULL)
+        OR (IdentityNumberEncrypted IS NOT NULL AND IdentityNumberIV IS NOT NULL AND IdentityNumberMAC IS NOT NULL AND IdentityNumberLookupHMAC IS NOT NULL
+            AND OCTET_LENGTH(IdentityNumberEncrypted) BETWEEN 16 AND 80
+            AND MOD(OCTET_LENGTH(IdentityNumberEncrypted),16)=0)
+    ),
+    CONSTRAINT uq_applicant_identity_lookup UNIQUE (IdentityNumberLookupHMAC),
     CONSTRAINT fk_applicant_UserID FOREIGN KEY (UserID) REFERENCES `user` (UserID),
     CONSTRAINT uq_applicant_ApplicantID UNIQUE (ApplicantID)
 ) ENGINE=InnoDB;
@@ -110,7 +126,9 @@ CREATE TABLE `application_status_history` (
     DecisionReason VARCHAR(500) NULL,
     CONSTRAINT fk_application_status_history_ApplicationID FOREIGN KEY (ApplicationID) REFERENCES `application` (ApplicationID),
     CONSTRAINT fk_application_status_history_ChangedBy FOREIGN KEY (ChangedBy) REFERENCES `user` (UserID),
-    CONSTRAINT ck_application_status_history_1 CHECK (OldStatus IS NULL OR OldStatus <> NewStatus)
+    CONSTRAINT ck_application_status_history_1 CHECK (OldStatus IS NULL OR OldStatus <> NewStatus),
+    CONSTRAINT ck_application_status_history_2 CHECK (OldStatus IS NULL OR OldStatus IN ('Draft','Submitted','UnderReview','Interview','Offered','Rejected','Withdrawn')),
+    CONSTRAINT ck_application_status_history_3 CHECK (NewStatus IN ('Draft','Submitted','UnderReview','Interview','Offered','Rejected','Withdrawn'))
 ) ENGINE=InnoDB;
 
 CREATE TABLE `profile_version` (
@@ -120,19 +138,17 @@ CREATE TABLE `profile_version` (
     PreferredName VARCHAR(60) NULL,
     Gender ENUM('Female','Male','Other','Undisclosed') NULL,
     PhoneNumber VARCHAR(20) NULL,
-    CurrentAddress VARCHAR(255) NULL,
-    PermanentAddress VARCHAR(255) NULL,
+    CurrentCountry VARCHAR(60) NULL,
+    CurrentProvinceOrCity VARCHAR(100) NULL,
+    CurrentWardOrCommune VARCHAR(100) NULL,
+    CurrentStreetAddress VARCHAR(255) NULL,
+    PermanentCountry VARCHAR(60) NULL,
+    PermanentProvinceOrCity VARCHAR(100) NULL,
+    PermanentWardOrCommune VARCHAR(100) NULL,
+    PermanentStreetAddress VARCHAR(255) NULL,
     Ethnicity VARCHAR(50) NULL,
     Religion VARCHAR(50) NULL,
     PersonalEssay TEXT NULL,
-    IdentityNumberEncrypted VARBINARY(64) NULL,
-    IdentityNumberIV BINARY(16) NULL,
-    IdentityNumberMAC BINARY(32) NULL,
-    CONSTRAINT ck_profile_identity_bundle CHECK (
-        (IdentityNumberEncrypted IS NULL AND IdentityNumberIV IS NULL AND IdentityNumberMAC IS NULL)
-        OR (IdentityNumberEncrypted IS NOT NULL AND IdentityNumberIV IS NOT NULL
-            AND IdentityNumberMAC IS NOT NULL AND OCTET_LENGTH(IdentityNumberEncrypted) = 16)
-    ),
     CONSTRAINT fk_profile_version_ApplicationID FOREIGN KEY (ApplicationID) REFERENCES `application` (ApplicationID)
 ) ENGINE=InnoDB;
 
@@ -191,7 +207,7 @@ CREATE TABLE `admission_offer` (
     IssuedBy INT NULL,
     RespondedBy INT NULL,
     DiscountAppliedBy INT NULL,
-    ApprovedDiscountPercent DECIMAL(5,2) NOT NULL DEFAULT 0,
+    ApprovedDiscountPercent DECIMAL(5,2) NOT NULL DEFAULT 35,
     ApprovedAt DATETIME NOT NULL,
     IssuedAt DATETIME NULL,
     ResponseDeadline DATETIME NULL,
@@ -207,16 +223,20 @@ CREATE TABLE `admission_offer` (
     CONSTRAINT fk_admission_offer_RespondedBy FOREIGN KEY (RespondedBy) REFERENCES `applicant` (UserID),
     CONSTRAINT fk_admission_offer_DiscountAppliedBy FOREIGN KEY (DiscountAppliedBy) REFERENCES `administrator` (UserID),
     CONSTRAINT fkc_admission_offer_1 FOREIGN KEY (PreferenceID, ApplicationID) REFERENCES application_preference (PreferenceID, ApplicationID),
-    CONSTRAINT ck_admission_offer_1 CHECK (ApprovedDiscountPercent BETWEEN 0 AND 100),
+    CONSTRAINT ck_admission_offer_1 CHECK (ApprovedDiscountPercent BETWEEN 35 AND 100),
     CONSTRAINT ck_admission_offer_2 CHECK ((OfferStatus = 'Approved') = (IssuedAt IS NULL)),
     CONSTRAINT ck_admission_offer_3 CHECK ((IssuedAt IS NULL) = (IssuedBy IS NULL)),
     CONSTRAINT ck_admission_offer_4 CHECK ((IssuedAt IS NULL) = (ResponseDeadline IS NULL)),
-    CONSTRAINT ck_admission_offer_5 CHECK (IssuedAt IS NULL OR (IssuedAt >= ApprovedAt AND ResponseDeadline > IssuedAt)),
+    CONSTRAINT ck_admission_offer_5 CHECK (IssuedAt IS NULL OR (IssuedAt >= ApprovedAt AND ResponseDeadline = DATE_ADD(IssuedAt, INTERVAL 14 DAY))),
     CONSTRAINT ck_admission_offer_6 CHECK ((OfferStatus IN ('Accepted','Declined')) = (RespondedAt IS NOT NULL)),
     CONSTRAINT ck_admission_offer_7 CHECK ((RespondedAt IS NULL) = (RespondedBy IS NULL)),
     CONSTRAINT ck_admission_offer_8 CHECK ((OfferStatus = 'Expired') = (ExpiredAt IS NOT NULL)),
     CONSTRAINT ck_admission_offer_9 CHECK ((DiscountAppliedAt IS NULL) = (DiscountAppliedBy IS NULL)),
-    CONSTRAINT ck_admission_offer_10 CHECK (DiscountAppliedAt IS NULL OR OfferStatus = 'Accepted')
+    CONSTRAINT ck_admission_offer_10 CHECK (DiscountAppliedAt IS NULL OR OfferStatus = 'Accepted'),
+    CONSTRAINT ck_admission_offer_11 CHECK (RespondedAt IS NULL OR (RespondedAt >= IssuedAt AND RespondedAt < ResponseDeadline)),
+    CONSTRAINT ck_admission_offer_12 CHECK (ExpiredAt IS NULL OR ExpiredAt >= ResponseDeadline),
+    CONSTRAINT ck_admission_offer_13 CHECK (DiscountAppliedAt IS NULL OR DiscountAppliedAt >= RespondedAt),
+    CONSTRAINT ck_admission_offer_14 CHECK (IssuedBy IS NULL OR IssuedBy = ApprovedBy)
 ) ENGINE=InnoDB;
 
 CREATE TABLE `scholarship` (
@@ -274,7 +294,7 @@ CREATE TABLE `award_slot` (
 CREATE TABLE `supporting_document` (
     DocumentID INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
     ApplicationID INT NOT NULL,
-    DocumentType ENUM('Transcript','Certificate','TestScore','ActivityProof','IdentityDocument') NOT NULL,
+    DocumentType ENUM('Transcript','Certificate','TestScore','ActivityProof','IdentityDocument','CV') NOT NULL,
     FileReference VARCHAR(255) NOT NULL,
     UploadedAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     VerifiedBy INT NULL,
@@ -358,7 +378,7 @@ CREATE TABLE `standardized_test_result` (
     ObtainedDate DATE NOT NULL,
     ExpirationDate DATE NULL,
     CONSTRAINT fk_standardized_test_result_ApplicationID FOREIGN KEY (ApplicationID) REFERENCES `profile_version` (ApplicationID),
-    CONSTRAINT ck_standardized_test_result_1 CHECK (ExpirationDate IS NULL OR ExpirationDate > ObtainedDate)
+    CONSTRAINT ck_standardized_test_result_1 CHECK (ExpirationDate IS NULL OR ExpirationDate >= ObtainedDate)
 ) ENGINE=InnoDB;
 
 CREATE TABLE `academic_document` (
