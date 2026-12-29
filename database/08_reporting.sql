@@ -1,21 +1,24 @@
--- ScholarLink | MySQL 8.0.16+
+-- ScholarLink | MySQL 8.0.18+
 -- Run after 01-07 with SELECT access to the four rpt_ views from 07_security.sql.
 -- Select the target schema first. For the standard group installation, use USE scholarlink;
 -- The web installer creates a separate schema. Select it to report on live web data.
 -- This file reads aggregates only. It neither installs nor depends on 08_portal.sql.
 
 -- Optional filters. NULL includes all values. Examples refer to the group seed.
--- The core reporting views aggregate all rounds. Capacity is shared within each intake.
+-- Single annual admission period; capacity is shared within each college/intake.
 SET @period_id  = NULL;  -- 3 selects intake 2026-2027.
 SET @college_id = NULL;  -- 2 selects Engineering and Computer Science.
 SET @major_id   = NULL;  -- 4 selects Computer Science. Does not restrict shared slots.
-SET @merit_id   = NULL;  -- Merit tier for report 6 only.
+SET @merit_id   = NULL;  -- NULL all, 0 no merit, positive = selected merit ID (offer cohorts only).
+SET @date_from = NULL;  -- Inclusive start date; day = same start/end, month = first/last day.
+SET @date_to   = NULL;  -- Inclusive end date. Applies to SubmittedAt, ApprovedAt or IssuedAt as labelled.
 SET @slot_scholarship_id = NULL;  -- ScholarshipID for report 7 only, e.g. 1 or 2.
 SET @trend_end  = NULL;  -- Last day for report 2, e.g. '2026-12-20'. NULL uses latest activity.
 
 -- 1. Intake overview. Aggregate each source before joining to avoid multiplying totals.
 -- Applications use the first choice. Offers use the selected major, which may differ.
--- Acceptance is the current number accepted divided by ALL issued offers.
+-- Acceptance is the current number accepted divided by ALL issued offers in the selected cohort.
+-- Merit filter applies to offer cohorts only; applications keep their full selected submission cohort.
 WITH applications AS (
     SELECT AdmissionPeriodID, AcademicYear,
            SUM(TotalSubmittedApplications) AS Applications,
@@ -24,6 +27,8 @@ WITH applications AS (
     WHERE (@period_id IS NULL OR AdmissionPeriodID = @period_id)
       AND (@college_id IS NULL OR CollegeID = @college_id)
       AND (@major_id IS NULL OR MajorID = @major_id)
+      AND (@date_from IS NULL OR SubmissionDate >= @date_from)
+      AND (@date_to IS NULL OR SubmissionDate <= @date_to)
     GROUP BY AdmissionPeriodID, AcademicYear
 ),
 offers AS (
@@ -35,6 +40,9 @@ offers AS (
     WHERE (@period_id IS NULL OR AdmissionPeriodID = @period_id)
       AND (@college_id IS NULL OR CollegeID = @college_id)
       AND (@major_id IS NULL OR MajorID = @major_id)
+      AND (@date_from IS NULL OR IssueDate >= @date_from)
+      AND (@date_to IS NULL OR IssueDate <= @date_to)
+      AND (@merit_id IS NULL OR (@merit_id=0 AND MeritScholarshipID IS NULL) OR MeritScholarshipID=@merit_id)
     GROUP BY AdmissionPeriodID, AcademicYear
 ),
 intakes AS (
@@ -58,6 +66,8 @@ ORDER BY i.AcademicYear, i.AdmissionPeriodID;
 -- Retain empty dates and offer-only dates. Each frequency covers the same events.
 -- Read the frequencies separately. Each cumulative total starts at its first bucket.
 -- The last bucket ends on the selected day. Outcomes reflect their current status.
+-- Application activity uses submission dates; approvals use approval dates; issued/current accepted use issue dates.
+-- Calendar-year trend is not an academic-year cohort: @period_id provides the academic-year filter.
 WITH RECURSIVE seq (n) AS (
     SELECT 0
     UNION ALL
@@ -70,6 +80,8 @@ activity AS (
     WHERE (@period_id IS NULL OR AdmissionPeriodID = @period_id)
       AND (@college_id IS NULL OR CollegeID = @college_id)
       AND (@major_id IS NULL OR MajorID = @major_id)
+      AND (@date_from IS NULL OR SubmissionDate >= @date_from)
+      AND (@date_to IS NULL OR SubmissionDate <= @date_to)
 
     UNION ALL
 
@@ -78,6 +90,9 @@ activity AS (
     WHERE (@period_id IS NULL OR AdmissionPeriodID = @period_id)
       AND (@college_id IS NULL OR CollegeID = @college_id)
       AND (@major_id IS NULL OR MajorID = @major_id)
+      AND (@date_from IS NULL OR ApprovalDate >= @date_from)
+      AND (@date_to IS NULL OR ApprovalDate <= @date_to)
+      AND (@merit_id IS NULL OR (@merit_id=0 AND MeritScholarshipID IS NULL) OR MeritScholarshipID=@merit_id)
 
     UNION ALL
 
@@ -86,6 +101,9 @@ activity AS (
     WHERE (@period_id IS NULL OR AdmissionPeriodID = @period_id)
       AND (@college_id IS NULL OR CollegeID = @college_id)
       AND (@major_id IS NULL OR MajorID = @major_id)
+      AND (@date_from IS NULL OR IssueDate >= @date_from)
+      AND (@date_to IS NULL OR IssueDate <= @date_to)
+      AND (@merit_id IS NULL OR (@merit_id=0 AND MeritScholarshipID IS NULL) OR MeritScholarshipID=@merit_id)
 ),
 daily AS (
     SELECT ActivityDate, SUM(Applications) AS Applications,
@@ -94,7 +112,7 @@ daily AS (
     GROUP BY ActivityDate
 ),
 anchor_day AS (
-    SELECT COALESCE(CAST(@trend_end AS DATE), MAX(ActivityDate), CURRENT_DATE) AS EndDay
+    SELECT COALESCE(CAST(@trend_end AS DATE), CAST(@date_to AS DATE), MAX(ActivityDate), CURRENT_DATE) AS EndDay
     FROM daily
 ),
 bucket_starts AS (
@@ -149,6 +167,8 @@ FROM rpt_admission_statistics
 WHERE (@period_id IS NULL OR AdmissionPeriodID = @period_id)
   AND (@college_id IS NULL OR CollegeID = @college_id)
   AND (@major_id IS NULL OR MajorID = @major_id)
+  AND (@date_from IS NULL OR SubmissionDate >= @date_from)
+  AND (@date_to IS NULL OR SubmissionDate <= @date_to)
 GROUP BY AdmissionPeriodID, AcademicYear, CollegeID, CollegeName
 ORDER BY AcademicYear, CollegeID;
 
@@ -160,6 +180,8 @@ WITH demand AS (
     WHERE (@period_id IS NULL OR AdmissionPeriodID = @period_id)
       AND (@college_id IS NULL OR CollegeID = @college_id)
       AND (@major_id IS NULL OR MajorID = @major_id)
+      AND (@date_from IS NULL OR SubmissionDate >= @date_from)
+      AND (@date_to IS NULL OR SubmissionDate <= @date_to)
     GROUP BY AdmissionPeriodID, AcademicYear, CollegeName, MajorID, MajorName
 )
 SELECT AcademicYear, CollegeName, MajorID, MajorName, FirstChoices,
@@ -172,9 +194,10 @@ SELECT AcademicYear, CollegeName, MajorID, MajorName, FirstChoices,
 FROM demand
 ORDER BY AcademicYear, DemandRank, MajorID;
 
--- 5. Offer outcomes by offered major. Weight rates by issue volume.
+-- 5. Offer outcomes by offered major and merit tier. Weight rates by issue volume.
 -- Pending, accepted, declined and expired offers together equal all issued offers.
 SELECT AdmissionPeriodID, AcademicYear, CollegeName, MajorID, MajorName,
+       MeritScholarshipID, COALESCE(MeritScholarshipName,'No merit tier') AS MeritTier,
        SUM(TotalIssuedOffers) AS OffersIssued,
        SUM(AcceptedOffers) AS Accepted,
        SUM(DeclinedOffers) AS Declined,
@@ -186,8 +209,11 @@ FROM rpt_acceptance_rate
 WHERE (@period_id IS NULL OR AdmissionPeriodID = @period_id)
   AND (@college_id IS NULL OR CollegeID = @college_id)
   AND (@major_id IS NULL OR MajorID = @major_id)
-GROUP BY AdmissionPeriodID, AcademicYear, CollegeName, MajorID, MajorName
-ORDER BY AcademicYear, OffersIssued DESC, MajorID;
+  AND (@date_from IS NULL OR IssueDate >= @date_from)
+  AND (@date_to IS NULL OR IssueDate <= @date_to)
+  AND (@merit_id IS NULL OR (@merit_id=0 AND MeritScholarshipID IS NULL) OR MeritScholarshipID=@merit_id)
+GROUP BY AdmissionPeriodID, AcademicYear, CollegeName, MajorID, MajorName, MeritScholarshipID, MeritScholarshipName
+ORDER BY AcademicYear, OffersIssued DESC, MajorID, MeritScholarshipID;
 
 -- 6. Approved tuition coverage by merit tier and final percentage.
 -- Each offer counts once even if several encouragement awards are combined.
@@ -205,12 +231,14 @@ FROM rpt_discount_distribution
 WHERE (@period_id IS NULL OR AdmissionPeriodID = @period_id)
   AND (@college_id IS NULL OR CollegeID = @college_id)
   AND (@major_id IS NULL OR MajorID = @major_id)
-  AND (@merit_id IS NULL OR MeritScholarshipID = @merit_id)
+  AND (@date_from IS NULL OR ApprovalDate >= @date_from)
+  AND (@date_to IS NULL OR ApprovalDate <= @date_to)
+  AND (@merit_id IS NULL OR (@merit_id=0 AND MeritScholarshipID IS NULL) OR MeritScholarshipID=@merit_id)
 GROUP BY AdmissionPeriodID, AcademicYear, MeritScholarshipID,
          MeritScholarshipName, ApprovedDiscountPercent
 ORDER BY AcademicYear, TuitionCoveragePct DESC, MeritTier;
 
--- 7. Limited scholarship capacity. Slots are shared across majors and rounds.
+-- 7. Limited scholarship capacity. Slots are shared across majors in each college/intake.
 -- Reserved slots await a response. Consumed slots belong to accepted offers.
 SELECT AdmissionPeriodID, AcademicYear, CollegeID, CollegeName,
        ScholarshipID, ScholarshipName, MaxSlots, ReservedSlots, ConsumedSlots,

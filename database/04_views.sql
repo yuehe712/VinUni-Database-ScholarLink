@@ -1,6 +1,4 @@
--- ScholarLink | MySQL 8.0.16+ | Run after 01, 02 and 03.
--- Internal views. Only the trusted service may query identifiable rows.
--- Bind the authenticated assignee and require submission for staff case lists.
+-- ScholarLink | MySQL 8.0.18+ | Run after 01, 02 and 03.
 USE scholarlink;
 
 -- 1. FR05/06/08. Optional rank 1 and interview preserve incomplete drafts.
@@ -116,20 +114,17 @@ LEFT JOIN commitments k ON k.SlotAllocationID=b.SlotAllocationID;
 
 -- 5. FR09 / BR28. Current outcomes grouped by issue date and offered major.
 CREATE OR REPLACE SQL SECURITY INVOKER VIEW vw_acceptance_rate AS
-SELECT a.AdmissionPeriodID, y.AcademicYear, c.CollegeID, c.CollegeName, m.MajorID, m.MajorName,
-       DATE(o.IssuedAt) AS IssueDate, COUNT(*) AS TotalIssuedOffers,
-       SUM(o.OfferStatus='Accepted') AS AcceptedOffers, SUM(o.OfferStatus='Declined') AS DeclinedOffers,
-       SUM(o.OfferStatus='Expired') AS ExpiredOffers, SUM(o.OfferStatus='Issued') AS PendingOffers,
-       ROUND(100.0*SUM(o.OfferStatus='Accepted')/NULLIF(COUNT(*),0),2) AS AcceptanceRate
-FROM admission_offer o
-JOIN application a ON a.ApplicationID=o.ApplicationID
-JOIN admission_period y ON y.AdmissionPeriodID=a.AdmissionPeriodID
-JOIN application_preference p ON p.PreferenceID=o.PreferenceID AND p.ApplicationID=o.ApplicationID
-JOIN major m ON m.MajorID=p.MajorID
-JOIN college c ON c.CollegeID=m.CollegeID
-WHERE o.IssuedAt IS NOT NULL
-GROUP BY a.AdmissionPeriodID, y.AcademicYear, c.CollegeID, c.CollegeName,
-         m.MajorID, m.MajorName, DATE(o.IssuedAt);
+SELECT AdmissionPeriodID, AcademicYear, CollegeID, CollegeName,
+       SelectedMajorID AS MajorID, SelectedMajorName AS MajorName,
+       DATE(IssuedAt) AS IssueDate, COUNT(*) AS TotalIssuedOffers,
+       SUM(OfferStatus='Accepted') AS AcceptedOffers, SUM(OfferStatus='Declined') AS DeclinedOffers,
+       SUM(OfferStatus='Expired') AS ExpiredOffers, SUM(OfferStatus='Issued') AS PendingOffers,
+       ROUND(100.0*SUM(OfferStatus='Accepted')/NULLIF(COUNT(*),0),2) AS AcceptanceRate,
+       MeritScholarshipID, MeritScholarshipName
+FROM vw_admission_offer_summary
+WHERE IssuedAt IS NOT NULL
+GROUP BY AdmissionPeriodID, AcademicYear, CollegeID, CollegeName,
+         SelectedMajorID, SelectedMajorName, DATE(IssuedAt), MeritScholarshipID, MeritScholarshipName;
 
 -- 6. FR10 / BR04-06. ItemType and ItemID together identify a queue entry.
 CREATE OR REPLACE SQL SECURITY INVOKER VIEW vw_verification_queue AS

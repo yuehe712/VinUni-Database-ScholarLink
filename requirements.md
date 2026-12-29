@@ -1,6 +1,6 @@
 # ScholarLink — Requirements 
 
-COMP3030 Databases and Database Systems | MySQL 8.0.16+ / InnoDB
+COMP3030 Databases and Database Systems | MySQL 8.0.18+ / InnoDB
 
 **Baseline:** Latest update: 29 December 2026, Design Document business rules, and the latest supplied repository ZIP. This document defines required behavior; it does not certify that the existing application or SQL objects already implement every rule. The 33-table core schema preserves the existing project model.
 
@@ -40,11 +40,11 @@ Server-side permissions, not UI controls alone, enforce these boundaries. The ro
 
 **FR07** — Slot management — Administrator. Set each limited allocation and display reserved, consumed and available places. Reject a reduction below existing commitments and prevent concurrent issues from taking the same last slot (BR21–BR24).
 
-**FR08** — Review and offer — Assigned administrator and applicant. Verify form evidence, including every provided reference, before scheduling the single interview. Record Pass, Fail or Waitlist; update Waitlist to a final outcome in the same record. Reject a case during review/interview if necessary. Permit a controlled administrator reassignment on an active submitted case only before a final Pass or Fail outcome. The administrator who records Pass must approve and issue the offer. Select one ranked preference, assess eligibility, approve scholarship components and the discount, then issue exactly one offer. Automatically set ResponseDeadline to IssuedAt + 14 days; applicants accept/decline strictly before that deadline. A periodic controlled procedure expires unanswered offers at/after deadline and releases reservations. The assigned administrator records application of an accepted discount once; no payment integration (BR11–BR25).
+**FR08** — Review and offer — Assigned administrator and applicant. Verify form evidence, including every provided reference, before scheduling the single interview. Record Pass, Fail or Waitlist; update Waitlist to a final outcome in the same record. Reject a case during review/interview if necessary, but not after an offer has been approved. Permit a controlled administrator reassignment on an active submitted case only before a final Pass or Fail outcome. The administrator who records Pass must approve and issue the offer. Select one ranked preference, assess eligibility, approve scholarship components and the discount, then issue exactly one offer. Automatically set ResponseDeadline to IssuedAt + 14 days; applicants accept/decline strictly before that deadline. A periodic controlled procedure expires unanswered offers at/after deadline and releases reservations. The assigned administrator records application of an accepted discount once; no payment integration (BR11–BR25).
 
 **FR09** — Analytics — Administrator. Display application progression and status distribution, first-choice rankings, admission offer outcomes and acceptance rates, scholarship slot utilization, and approved discount distributions by intake, college, major or scholarship tier. Filter current reporting by day, month and academic year and other applicable dimensions; use SubmittedAt for submission cohorts and IssuedAt for offer cohorts. Use SQL GROUP BY and window functions for trends or rankings. Historical as-of reconstruction is out of scope (BR28).
 
-**FR10** — Verification — Assigned administrator. Inspect linked documents and optional references after submission. Record Pending, Verified or Rejected, decision actor and time; explain rejections. Form Passed requires verified mandatory evidence and every supplied reference to be Verified; a case with no references is eligible. Do not store Form Passed as an application status (BR05–BR06).
+**FR10** — Verification — Assigned administrator. Inspect linked documents and optional references after submission. Record Pending, Verified or Rejected, decision actor and time; explain rejections. Form Passed requires every supplied document (including mandatory evidence) and every supplied reference to be Verified; a case with no references is eligible. Do not store Form Passed as an application status (BR05–BR06).
 
 **FR11** — Audit trail — Assigned administrator. Read the chronological history of assigned cases. Record actual status changes automatically and retain separate offer events. Prevent users from editing or deleting audit entries (BR26–BR27). Security-event auditing is separately append-only; authorized staff can access security events only as needed, while applicants cannot access the audit logs (BR30, NFR10).
 
@@ -74,7 +74,7 @@ Security audit previously labelled FR14 in the repository is covered by FR11, NF
 
 **NFR09** — Reproducibility. A clean setup must reproduce the documented scenarios using versioned schema definitions, deterministic synthetic data and configuration instructions without production secrets. The fixture uses externally supplied development identity keys (same keys as the runtime for that isolated database) and fresh cryptographic IVs, so logical data is reproducible, not ciphertext bytes. Never copy a production secret into a fixture.
 
-**NFR10** — Auditability. For every actual status transition and human decision, an authorized reviewer must recover the event actor and time; automatic expiry is distinct from a human response. Append security event outcomes for sign-in, sign-out, failures, password changes and resets, session termination, account status changes and denied access. Do not allow runtime users to edit/delete history or security events; never log secrets, tokens or identity plaintext.
+**NFR10** — Auditability. For every actual status transition and the current human decisions recorded by the workflow, an authorized reviewer must recover the event actor and time. The current interview outcome and assignee are retained; separate history of superseded Waitlist outcomes and reassignment events is deliberately out of scope (33-table design). Automatic expiry is distinct from a human response. Append security event outcomes for sign-in, sign-out, failures, password changes and resets, session termination, account status changes and denied access. Do not allow runtime users to edit/delete history or security events; never log secrets, tokens or identity plaintext.
 
 ## 4. Business rules
 
@@ -90,7 +90,7 @@ Security audit previously labelled FR14 in the repository is covered by FR11, NF
 
 **BR05** — Evidence. Each listed activity needs at least one document at submission. Each document link must stay within one profile version; a file may support several entries. General identity files and CVs may stand alone. References are optional referees/recommenders, not supporting documents. Documents and any supplied references begin Pending. After submission the assigned administrator records Verified or Rejected with VerifiedBy and VerifiedAt. Rejection requires RejectionReason.
 
-**BR06** — Submission lock. Freeze applicant-supplied fields, preferences, evidence links and file contents on submission; allow authorized review metadata changes. Form Passed requires all mandatory evidence and every supplied reference to be Verified; no reference is required when none is supplied. A later account edit must leave earlier submissions intact.
+**BR06** — Submission lock. Freeze applicant-supplied fields, preferences, evidence links and file contents on submission; allow authorized review metadata changes. Form Passed requires all submitted documents and every supplied reference to be Verified; no reference is required when none is supplied. A later account edit must leave earlier submissions intact.
 
 ### 4.2 Admissions
 
@@ -100,17 +100,17 @@ Security audit previously labelled FR14 in the repository is covered by FR11, NF
 
 **BR09** — Preferences. Permit one application at most per applicant and period, including drafts. A draft may list zero to three majors. Submission requires one to three distinct available majors ranked consecutively from 1. Ranks 1 and 3 alone are invalid.
 
-**BR10** — Submission. Check ownership, the window, mandatory details, document coverage and ranks before setting SubmittedAt and assigning an active administrator. A rejected or withdrawn case still occupies the applicant’s annual application key. Each submitted application must contain exactly one CV and one IdentityDocument; use DocumentType in SUPPORTING_DOCUMENT, not separate entities. References are optional and are not required for submission.
+**BR10** — Submission. Check ownership, the window, protected account identification, name, email, phone, gender, mandatory details, document coverage and ranks before setting SubmittedAt and assigning an active administrator. Refresh SubmittedName and SubmittedEmail from USER before the submission lock. A rejected or withdrawn case still occupies the applicant’s annual application key. Each submitted application must contain exactly one CV and one IdentityDocument; use DocumentType in SUPPORTING_DOCUMENT, not separate entities. References are optional and are not required for submission.
 
-**BR11** — Progression. Normal path: Draft → Submitted → UnderReview → Interview → Offered. Form Passed is a verification milestone; Interview Passed means INTERVIEW.Outcome = Pass. Permit at most one interview after the required evidence and all supplied references have been verified. Outcome is Pass, Fail or Waitlist, nullable before recording; Waitlist may subsequently be updated to Pass or Fail in the same record. Only the assignee may reject during review/interview. The applicant may withdraw an active case before issue. Rejected and Withdrawn are terminal. Issue changes APPLICATION.Status to Offered and ADMISSION_OFFER.OfferStatus to Issued.
+**BR11** — Progression. Normal path: Draft → Submitted → UnderReview → Interview → Offered. Form Passed is a verification milestone; Interview Passed means INTERVIEW.Outcome = Pass. Permit at most one interview after all submitted documents and all supplied references have been verified. Outcome is Pass, Fail or Waitlist, nullable before recording; Waitlist may subsequently be updated to Pass or Fail in the same record. Only the assignee may reject during review/interview, and only before offer approval. The applicant may withdraw an active case before issue. Rejected and Withdrawn are terminal. Issue changes APPLICATION.Status to Offered and ADMISSION_OFFER.OfferStatus to Issued.
 
-**BR12** — Responsibility. A draft may have no assignee. Each submitted case has exactly one current administrator; an administrator may manage many cases. Controlled reassignment requires an active submitted case and active new administrator, and is permitted only when no final interview outcome exists (no interview, Outcome NULL or Waitlist); prohibit after Pass or Fail. The administrator who records Pass must approve and issue the offer. Verification, interview recording, approval, issuance and discount recording preserve the authenticated actor and time.
+**BR12** — Responsibility. A draft may have no assignee. Each submitted case has exactly one current administrator; an administrator may manage many cases. Controlled reassignment by the current active assignee requires an active submitted case and active new administrator, and is permitted only when no final interview outcome exists (no interview, Outcome NULL or Waitlist); prohibit after Pass or Fail. The administrator who records Pass must approve and issue the offer. Verification, interview recording, approval, issuance and discount recording preserve the authenticated actor and time.
 
 ### 4.3 Scholarship decisions
 
 **BR13** — Catalogue. Each merit rate is a separate configuration. President’s Excellence and Provost’s Merit each cover 100% of tuition. Dean’s Distinction covers 80% or 90%. Discipline’s Honor covers 50%, 60% or 70%. The 35% fallback is a calculation rule outside the two scholarship categories.
 
-**BR14** — Availability. A configuration has a positive DiscountPercent up to 100, a Category, EligibilityScope, EligibilityCriteria, CapacityMode and Status. Only Active configurations qualify for new awards. Draft configurations have not been activated, and Inactive configurations are unavailable for new awards but retained for historical reference. Intake dates govern submission. Preserve issued terms when revising the catalogue.
+**BR14** — Availability. A configuration has a positive DiscountPercent up to 100, a Category, stable RuleCode identifying its BR13/BR19 eligibility rule, EligibilityScope, EligibilityCriteria, CapacityMode and Status. Only Active configurations qualify for new awards. Draft configurations have not been activated, and Inactive configurations are unavailable for new awards but retained for historical reference. Intake dates govern submission. Preserve issued terms when revising the catalogue. Do not invalidate the terms of an Approved offer on an active case by editing its configuration; create a separate configuration for new terms.
 
 **BR15** — Scope and criteria. AllMajors needs no major links. SelectedMajors requires at least one distinct SCHOLARSHIP_MAJOR link and a match to the admitted major. Apply the additional verified criteria below. Eligibility alone confers no award.
 
@@ -118,7 +118,7 @@ Security audit previously labelled FR14 in the repository is covered by FR11, NF
 
 **BR17** — Decision authority. The assigned administrator evaluates verified academic results, achievements and the interview outcome, reviews recommendations and confirms eligible components. Applicants cannot choose their own awards.
 
-**BR18** — Stacking. An offer permits at most one merit component and multiple distinct special encouragement components. The merit rate includes the subsidy. Add approved encouragement percentage points to the base and cap the total at 100%.
+**BR18** — Stacking. An offer permits at most one merit component and multiple distinct special encouragement components (at most one per eligibility RuleCode, even if several catalogue configurations exist). The merit rate includes the subsidy. Add approved encouragement percentage points to the base and cap the total at 100%.
 
 **BR19** — Approval. Before issue, record ApprovedBy, ApprovedAt and the approved component rates. The offer total must agree with BR18 and lie between 35% and 100%. An 80% merit award plus two five-point supplements yields 90%. A 90% base plus 15 points yields 100%.
 
@@ -126,7 +126,7 @@ Security audit previously labelled FR14 in the repository is covered by FR11, NF
 |---|---|
 | Special Academic | Admission to configured designated major; +5 percentage points |
 | Women in Tech | Female applicant in eligible science or technology major; +5 percentage points |
-| Vinschool–VinUni | Verified Vinschool graduation; +5 percentage points |
+| Vinschool–VinUni | Verified Vinschool graduation manually confirmed by the assigned administrator from verified evidence; a Grade 12 record is not mandatory; +5 percentage points |
 | Vingroup Family | Verified child of qualifying employee or executive; configured rate (5 points in the illustrative seed) |
 
 ### 4.4 Offers and capacity
@@ -179,7 +179,7 @@ Security audit previously labelled FR14 in the repository is covered by FR11, NF
 
 The 33 core tables comprise account subtypes, annual applications and profile versions, records and evidence bridges, academic structure, interviews and offers, scholarship configurations and allocations, status history, password_reset_token and security_event_log. APPLICANT now holds the encrypted identity bundle and unique keyed lookup digest; PROFILE_VERSION holds the eight structured address fields. A CV and IdentityDocument are supporting_document types. No admission_round table belongs to the core design.
 
-The schema enforces keys, row domains, annual period dates, 14-day response deadline, actor-field nullability and row-level time consistency. Submission evidence counts, cross-table role and ownership checks, assignment and final-interview rules, transition audit, evidence freeze, eligibility and capacity locking, reset/session handling, encryption services and scheduled expiry also require correct procedures, triggers and backend behavior. The existing repository's downstream objects and web adapter must be reconciled before integration; this deliverable does not change them.
+The schema enforces keys, row domains, stable scholarship-rule codes, annual period dates, 14-day response deadline, actor-field nullability and row-level time consistency. Submission evidence counts, cross-table role and ownership checks, assignment and final-interview rules, transition audit, evidence freeze, eligibility and capacity locking, reset/session handling, encryption services and scheduled expiry also require correct procedures, triggers and backend behavior. Downstream SQL implements the controlled operations; the web adapter must bind session actor, use role-specific accounts, and handle sessions, external evidence, encryption keys, notifications, and scheduled expiry before integration.
 
 ## 7. Reproducible seed setup
 
@@ -187,4 +187,4 @@ Run 01_schema.sql and then 02_seed_data.sql against a new isolated MySQL 8 schem
 
 Supply three distinct raw 32-byte development keys to the same connection as private session variables @sl_identity_aes_key, @sl_identity_mac_key, and @sl_identity_lookup_key, bound by a protected loader. Use the same keys in the runtime configuration for this isolated database. Do not expose keys in command lines, repositories, logs or screenshots. Identity fixtures are deterministic synthetic identifiers encrypted with fresh IVs; ciphertext differs between runs. Import must stop on any error, including missing keys. Password hashes are existing inaccessible fixture values; provision demo login separately through the authorized local setup. Security event and token tables begin empty.
 
-Do not install the unchanged downstream database or web objects as a complete deployment until their compatibility changes have been made and verified.
+Install corrected downstream SQL in the documented order on an isolated MySQL instance before integrating the web adapter.

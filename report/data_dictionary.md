@@ -1,21 +1,21 @@
 # ScholarLink — Data Dictionary
 
-MySQL 8.0.16+ | InnoDB | utf8mb4 | **33 tables, 194 columns**
+MySQL 8.0.18+ | InnoDB | utf8mb4 | **33 tables, 195 columns**
 
 Source: the accompanying 01_schema.sql, latest update on 29 December 2026 and the existing repository dictionary. PK = primary key, FK = foreign key, UQ = unique key, AUTO = auto increment. A dash means no explicit DEFAULT clause; nullable columns without one use MySQL's implicit NULL default. Composite keys are listed as named groups in the constraints below. Unless otherwise stated foreign keys use MySQL's default restrictive (NO ACTION/RESTRICT) update/delete behavior. All declared table constraints are reproduced verbatim in meaning, with whitespace normalized.
 
 ## Cross-table and security semantics
 
 - APPLICANT.UserID is the shared subtype key and APPLICANT.ApplicantID is the application business key. The encrypted identity bundle uses AES-256-CBC plus integrity HMAC and lookup HMAC (separate private keys). All four fields must be NULL or non-NULL together. Ciphertext supports 1–64 bytes of normalized UTF-8 input plus padding. Lookup digest uniqueness is account-level; MySQL permits multiple NULLs. No raw IdentificationID is stored. Use the same canonicalization (trim and uppercase) and 8-byte big-endian UserID MAC binding in loader/backend.
-- PROFILE_VERSION remains an annual application snapshot. Structured addresses are nullable during draft and ward/commune may be absent when unknown. Seed keeps existing street and city; ward is not inferred. SubmittedName and SubmittedEmail preserve the submission information.
+- PROFILE_VERSION remains an annual application snapshot. Structured addresses are nullable during draft and ward/commune may be absent when unknown. Seed keeps existing street and city; ward is not inferred. SubmittedName and SubmittedEmail are refreshed from the current account at submission and then preserved. An encrypted applicant identity is required by the submission procedure.
 - Application date checks against the Open admission period require cross-table validation; annual March 15–August 15 date bounds are constrained within ADMISSION_PERIOD. Review/issue can continue afterward.
-- DocumentType CV and IdentityDocument must each occur exactly once for a submitted application; every listed activity must have a same-profile document. These are submission workflow checks, not universal draft cardinality constraints. References are optional, but all supplied references and required evidence must be Verified before Form Passed. Form Passed is a milestone; Interview Passed is Outcome=Pass.
-- Administrator reassignment is allowed only on an active submitted case before Pass or Fail; verify the new assignee and forbid reassignment afterward. The Pass recorder must approve and issue; the row CHECK enforces approval/issue actor equality but the interview and assignment relationship requires controlled workflow.
+- DocumentType CV and IdentityDocument must each occur exactly once for a submitted application; every listed activity must have a same-profile document. These are submission workflow checks, not universal draft cardinality constraints. References are optional, but all supplied documents and references must be Verified before Form Passed. Form Passed is a milestone; Interview Passed is Outcome=Pass.
+- Administrator reassignment by the current active assignee is allowed only on an active submitted case before Pass or Fail; verify the new assignee and forbid reassignment afterward. The Pass recorder must approve and issue; the row CHECK enforces approval/issue actor equality but the interview and assignment relationship requires controlled workflow.
 - ADMISSION_OFFER.RespondedBy → APPLICANT.UserID; verify the owner through APPLICATION.ApplicantID → APPLICANT.ApplicantID. Approved offers have no issue actor/time or deadline; Issued offers reserve capacity. Accepted offers consume capacity; Declined and Expired free capacity. Expiry is scheduled periodically through an authorized procedure. Approved offers occupy no slots. The deadline is exactly IssuedAt + 14 days; acceptance/decline is strict before it.
 - Scholarship total = MIN(100, base + approved distinct special encouragement percentage points), where base is the merit rate if present, otherwise 35. The 35% fallback is not an award and consumes no slot. Each limited award requires the allocation matching selected major's college, scholarship and period; unlimited awards use no allocation. AvailableSlots = MaxSlots − reserved − consumed. Derived capacity must be maintained with transactional locking, not by decrementing MaxSlots.
 - Use current cohort reporting (SubmittedAt, IssuedAt) with day, month and academic-year filtering; historical as-of reconstruction is out of scope. Retain submitted data and history; do not expose identifying values in aggregate reports.
 - Password reset links are hashed, single-use and 15 minutes long. Invalidate other unused links and revoke sessions after password change/reset. Security events are append-only; anonymous failures may have NULL UserID; security event times use UTC. Admissions dates and workflows use Vietnam local time.
-- The schema is a clean-install core DDL; existing procedures, triggers, privileges and web-adapter scripts require further compatibility review and updates. No new core table is introduced for scheduling or application rounds.
+- Interview and assignee fields store current decisions only, not superseded Waitlist and reassignment events. Vinschool graduation is manually confirmed by the assignee from verified evidence. The schema is a clean-install core DDL; corrected procedures, triggers and privileges require clean MySQL execution testing and the web adapter requires integration review. No new core table is introduced for scheduling or application rounds.
 
 ## college
 
@@ -393,6 +393,7 @@ Scholarship (tuition discount) scheme.
 | ScholarshipID | `INT` | No | — | PK, AUTO | Scholarship |
 | ScholarshipName | `VARCHAR(150)` | No | — | UQ | Scholarship name |
 | Category | `ENUM('MeritBased','SpecialEncouragement')` | No | — | — | Merit-based or special encouragement scholarship; excludes the default 35% subsidy |
+| RuleCode | `ENUM('PresidentsExcellence','ProvostsMerit','DeansDistinction','DisciplinesHonor','SpecialAcademic','WomenInTech','VinschoolVinUni','VingroupFamily')` | No | — | — | Stable eligibility rule independent of display name; BR13/BR19 rates and categories are enforced by CHECK |
 | DiscountPercent | `DECIMAL(5,2)` | No | — | — | Standard tuition discount (%) |
 | EligibilityScope | `ENUM('AllMajors','SelectedMajors')` | No | 'AllMajors' | — | All or selected majors |
 | EligibilityCriteria | `TEXT` | No | — | — | Criteria in text |
@@ -403,6 +404,7 @@ Scholarship (tuition discount) scheme.
 
 - `CONSTRAINT uq_scholarship_ScholarshipName UNIQUE (ScholarshipName)`
 - `CONSTRAINT ck_scholarship_1 CHECK (DiscountPercent > 0 AND DiscountPercent <= 100)`
+- `CONSTRAINT ck_scholarship_rule CHECK ((RuleCode IN ('PresidentsExcellence','ProvostsMerit') AND Category='MeritBased' AND DiscountPercent=100) OR (RuleCode='DeansDistinction' AND Category='MeritBased' AND DiscountPercent IN (80,90)) OR (RuleCode='DisciplinesHonor' AND Category='MeritBased' AND DiscountPercent IN (50,60,70)) OR (RuleCode IN ('SpecialAcademic','WomenInTech') AND Category='SpecialEncouragement' AND DiscountPercent=5 AND EligibilityScope='SelectedMajors') OR (RuleCode='VinschoolVinUni' AND Category='SpecialEncouragement' AND DiscountPercent=5) OR (RuleCode='VingroupFamily' AND Category='SpecialEncouragement'))`
 
 Inline primary key and AUTO_INCREMENT declarations appear in the column table above.
 

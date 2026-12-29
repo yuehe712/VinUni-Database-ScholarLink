@@ -1,10 +1,9 @@
--- ScholarLink | 06_triggers.sql | MySQL 8.0.16+ / InnoDB
+-- ScholarLink | 06_triggers.sql | MySQL 8.0.18+ / InnoDB
 -- Load 01-05 (including seed history) first.
--- The same administrator must approve and issue the offer.
--- Reassignment is prohibited after offer approval.
 -- Install during a maintenance window: trigger DDL is not transactional.
 
 USE scholarlink;
+SET SESSION sql_mode='STRICT_TRANS_TABLES,ONLY_FULL_GROUP_BY,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
 DELIMITER $$
 
 -- 1. Application audit trail
@@ -79,8 +78,12 @@ BEGIN
         END IF;
         IF NOT (OLD.AssignedAdminID <=> NEW.AssignedAdminID) THEN
             -- A handover is a separate operation, never a state transition.
-            IF OLD.SubmittedAt IS NULL OR NEW.Status<>OLD.Status THEN
+            IF OLD.SubmittedAt IS NULL OR OLD.Status NOT IN ('Submitted','UnderReview','Interview') OR NEW.Status<>OLD.Status THEN
                 SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Only reassign a submitted case in a separate update';
+            END IF;
+            IF EXISTS (SELECT 1 FROM interview WHERE ApplicationID=OLD.ApplicationID
+                        AND Outcome IN ('Pass','Fail')) THEN
+                SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Cannot reassign after a final interview outcome';
             END IF;
             -- Prevent reassignment after offer approval.
             IF EXISTS (
@@ -530,7 +533,7 @@ BEGIN
         IF v_state IS NULL OR v_state NOT IN ('Submitted','UnderReview')
            OR OLD.VerificationStatus<>'Pending' OR NEW.VerificationStatus NOT IN ('Verified','Rejected')
            OR NEW.VerifiedBy IS NULL OR NOT (NEW.VerifiedBy <=> v_admin)
-           OR NEW.VerifiedAt IS NULL OR NEW.VerifiedAt<v_submitted OR NEW.VerifiedAt>NOW() THEN
+           OR NEW.VerifiedAt IS NULL OR NEW.VerifiedAt<v_submitted OR NEW.VerifiedAt>SYSDATE() THEN
             SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Invalid verification stage, actor or timestamp';
         END IF;
         IF (NEW.VerificationStatus='Rejected' AND NOT REGEXP_LIKE(COALESCE(NEW.RejectionReason,''),'[^[:space:]]'))
@@ -611,7 +614,7 @@ BEGIN
         IF v_state IS NULL OR v_state NOT IN ('Submitted','UnderReview')
            OR OLD.VerificationStatus<>'Pending' OR NEW.VerificationStatus NOT IN ('Verified','Rejected')
            OR NEW.VerifiedBy IS NULL OR NOT (NEW.VerifiedBy <=> v_admin)
-           OR NEW.VerifiedAt IS NULL OR NEW.VerifiedAt<v_submitted OR NEW.VerifiedAt>NOW() THEN
+           OR NEW.VerifiedAt IS NULL OR NEW.VerifiedAt<v_submitted OR NEW.VerifiedAt>SYSDATE() THEN
             SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Invalid verification stage, actor or timestamp';
         END IF;
         IF (NEW.VerificationStatus='Rejected' AND NOT REGEXP_LIKE(COALESCE(NEW.RejectionReason,''),'[^[:space:]]'))
@@ -1016,13 +1019,29 @@ BEFORE UPDATE ON `scholarship`
 FOR EACH ROW
 BEGIN
     DECLARE v_hit INT;
+    IF (NOT (OLD.RuleCode <=> NEW.RuleCode) OR NOT (OLD.Category <=> NEW.Category)
+       OR NOT (OLD.DiscountPercent <=> NEW.DiscountPercent)
+       OR NOT (OLD.EligibilityScope <=> NEW.EligibilityScope)
+       OR NOT (OLD.EligibilityCriteria <=> NEW.EligibilityCriteria)
+       OR NOT (OLD.CapacityMode <=> NEW.CapacityMode) OR NOT (OLD.Status <=> NEW.Status))
+       AND EXISTS (SELECT 1 FROM scholarship_award w JOIN admission_offer o USING(OfferID)
+          JOIN application a USING(ApplicationID)
+          WHERE w.ScholarshipID=OLD.ScholarshipID AND o.OfferStatus='Approved' AND a.Status='Interview') THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Pending approved offer: create a separate configuration instead';
+    END IF;
+    IF OLD.CapacityMode<>NEW.CapacityMode AND EXISTS (
+        SELECT 1 FROM scholarship_slot WHERE ScholarshipID=OLD.ScholarshipID
+    ) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Cannot change capacity mode with existing allocations';
+    END IF;
     IF NOT (OLD.Category <=> NEW.Category)
+       OR NOT (OLD.RuleCode <=> NEW.RuleCode)
        OR NOT (OLD.CapacityMode <=> NEW.CapacityMode) THEN
         SELECT w.ScholarshipAwardID INTO v_hit FROM scholarship_award w
         WHERE w.ScholarshipID=OLD.ScholarshipID
         LIMIT 1 FOR SHARE;
         IF v_hit IS NOT NULL THEN
-            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Create a new configuration to change category or capacity mode after award';
+            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Create a new configuration to change rule, category or capacity mode after award';
         END IF;
     END IF;
 END$$

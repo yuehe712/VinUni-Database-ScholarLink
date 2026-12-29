@@ -1,7 +1,8 @@
--- ScholarLink finalized core schema (MySQL 8.0.16+, InnoDB), 33 tables.
+-- ScholarLink finalized core schema (MySQL 8.0.18+, InnoDB), 33 tables.
 -- To rebuild from scratch (deletes all data): DROP DATABASE scholarlink;
 CREATE DATABASE IF NOT EXISTS scholarlink CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 USE scholarlink;
+SET SESSION sql_mode='STRICT_TRANS_TABLES,ONLY_FULL_GROUP_BY,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION';
 
 CREATE TABLE `college` (
     CollegeID INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -243,13 +244,20 @@ CREATE TABLE `scholarship` (
     ScholarshipID INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
     ScholarshipName VARCHAR(150) NOT NULL,
     Category ENUM('MeritBased','SpecialEncouragement') NOT NULL,
+    RuleCode ENUM('PresidentsExcellence','ProvostsMerit','DeansDistinction','DisciplinesHonor','SpecialAcademic','WomenInTech','VinschoolVinUni','VingroupFamily') NOT NULL,
     DiscountPercent DECIMAL(5,2) NOT NULL,
     EligibilityScope ENUM('AllMajors','SelectedMajors') NOT NULL DEFAULT 'AllMajors',
     EligibilityCriteria TEXT NOT NULL,
     CapacityMode ENUM('Unlimited','Limited') NOT NULL DEFAULT 'Unlimited',
     Status ENUM('Draft','Active','Inactive') NOT NULL DEFAULT 'Draft',
     CONSTRAINT uq_scholarship_ScholarshipName UNIQUE (ScholarshipName),
-    CONSTRAINT ck_scholarship_1 CHECK (DiscountPercent > 0 AND DiscountPercent <= 100)
+    CONSTRAINT ck_scholarship_1 CHECK (DiscountPercent > 0 AND DiscountPercent <= 100),
+    CONSTRAINT ck_scholarship_rule CHECK ((RuleCode IN ('PresidentsExcellence','ProvostsMerit') AND Category='MeritBased' AND DiscountPercent=100)
+        OR (RuleCode='DeansDistinction' AND Category='MeritBased' AND DiscountPercent IN (80,90))
+        OR (RuleCode='DisciplinesHonor' AND Category='MeritBased' AND DiscountPercent IN (50,60,70))
+        OR (RuleCode IN ('SpecialAcademic','WomenInTech') AND Category='SpecialEncouragement' AND DiscountPercent=5 AND EligibilityScope='SelectedMajors')
+        OR (RuleCode='VinschoolVinUni' AND Category='SpecialEncouragement' AND DiscountPercent=5)
+        OR (RuleCode='VingroupFamily' AND Category='SpecialEncouragement'))
 ) ENGINE=InnoDB;
 
 CREATE TABLE `scholarship_major` (
