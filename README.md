@@ -1,85 +1,212 @@
+=# ScholarLink
 
-# VinUni-Database-ScholarLink
+### University Admissions & Scholarship Management System
 
-**COMP3030 – Databases and Database Systems | Final Group Project**  
-**Project Category:** Customer Relationship Management (CRM)
+**VinUniversity | COMP3030 – Databases and Database Systems**  
+**Fall 2026 | Final Group Project | Group 3**
 
-## 1. Project Description
+[Live Demo](https://scholarlink-admissions.vercel.app/) · [Requirements](requirements.md) · [ER Diagram](report/ERD.pdf) · [Data Dictionary](report/data_dictionary.md)
 
-ScholarLink is a web application that helps scholarship foundations manage student applications, scholarships, donors, and funding in one place.
+---
 
-Students can find suitable scholarships and track their applications. Donors can view their contributions, while administrators can manage scholarship programs, review applications, track funding, and record donor interactions.
+## 1. Project Overview
 
-The project aims to simplify scholarship management, improve access to educational opportunities, and make the use of donated funds more transparent.
+ScholarLink is a database-driven web application inspired by VinUniversity's admissions and scholarship management process.
 
-## 2. Functional Requirements
+The system centralizes applicant information, admission applications, academic verification, interview results, scholarship allocation, and admission offers within a unified platform.
 
-| ID | Requirement |
-|---|---|
-| FR01 | Support login and role-based access for students, donors, and administrators. |
-| FR02 | Allow students to create and update their academic profiles. |
-| FR03 | Manage donor profiles, communication history, and follow-ups. |
-| FR04 | Create and manage scholarships, eligibility criteria, deadlines, and award amounts. |
-| FR05 | Allow students to search and filter scholarships by GPA and major. |
-| FR06 | Allow students to submit applications and track their status. |
-| FR07 | Record donations and track available funding for each scholarship. |
-| FR08 | Allow administrators to review applications, approve awards, and record disbursements. |
-| FR09 | Provide basic reports on donations, funding, applications, and recipients. |
+The project demonstrates how relational database design, SQL programming, transaction management, and web development can support a university admissions workflow while maintaining data integrity, security, and transparency.
 
-## 3. Non-functional Requirements
+All application records and personal information used in this project are synthetic and intended exclusively for academic purposes.
 
-| Requirement | Description |
-|---|---|
-| Security and Privacy | Hash passwords and restrict access to sensitive information based on user roles. |
-| Data Integrity | Use keys and constraints to prevent invalid or duplicate records. |
-| Reliability | Use transactions to prevent scholarship awards from exceeding available funding or recipient limits. |
-| Performance | Use efficient SQL queries and indexes for searching and reporting. |
-| Usability | Provide a simple and easy-to-navigate interface. |
-| Maintainability | Use a normalized database and well-organized source code. |
+## 2. Key Features
 
-## 4. Planned Core Entities
+### Applicant Portal
 
-| Entity | Main Attributes |
-|---|---|
-| `Users` | UserID, FullName, Email, PasswordHash, Role |
-| `Students` | StudentID, UserID, University, Major, GPA |
-| `Donors` | DonorID, UserID, DonorType, OrganizationName |
-| `Scholarships` | ScholarshipID, Name, MinGPA, RequiredMajor, AwardAmount, MaxRecipients, OpeningDate, Deadline, Status |
-| `Applications` | ApplicationID, StudentID, ScholarshipID, SubmittedDate, PersonalStatement, Status |
-| `Donations` | DonationID, DonorID, ScholarshipID, Amount, DonationDate |
-| `Awards` | AwardID, ApplicationID, ApprovedBy, AwardAmount, AwardDate, DisbursementDate, Status |
-| `DonorInteractions` | InteractionID, DonorID, StaffID, InteractionType, InteractionDate, Notes, FollowUpDate |
+- Account registration and authentication.
+- Personal and academic profile management.
+- Supporting document submission.
+- Selection of up to three ranked major preferences.
+- Application submission and status tracking.
+- Admission offer acceptance or rejection.
 
-**Project scope:** Each donation supports one scholarship program, and each student can apply once per program. Administrators review applications directly. The system records donations and disbursements without processing online payments. Only synthetic data will be used.
+### Administrator Portal
 
-## 5. Tech Stack
+- Application search, filtering, and sorting.
+- Centralized application directory and reviewer assignment visibility.
+- Assigned application review and document verification.
+- Interview scheduling and evaluation.
+- Scholarship eligibility assessment and allocation.
+- Admission offer management.
+- Academic structure and applicant account management.
+- Security audit logs and application status history.
+
+### Analytics and Reporting
+
+- Application volume and status distribution.
+- Daily, monthly, and annual application trends.
+- First-choice major demand and rankings.
+- Admission offer outcomes and acceptance rates.
+- Scholarship distribution and tuition coverage.
+- Scholarship slot utilization and remaining capacity.
+
+For detailed functional and non-functional requirements, see [requirements.md](requirements.md).
+
+## 3. Technology Stack
 
 | Component | Technology |
 |---|---|
+| Frontend | HTML, CSS, JavaScript |
+| Backend | Python, Flask |
 | Database | MySQL |
 | Database Design | MySQL Workbench |
-| Backend | Python, Flask |
-| Database Connection | MySQL Connector/Python |
-| Frontend | HTML, CSS, JavaScript |
 | Version Control | Git, GitHub |
+| Online Demo | Vercel, PostgreSQL |
 
-## 6. Team Members and Roles
+## 4. Repository Structure
 
-| Team Member | Student ID | Responsibilities |
+| Directory / File | Description |
+|---|---|
+| [frontend/](frontend/) | User interfaces, stylesheets, JavaScript modules, and static assets |
+| [backend/](backend/) | Flask application, API endpoints, authentication, business logic, and database integration |
+| [database/](database/) | Database schema, seed data, indexes, views, stored procedures, triggers, security, and reporting queries |
+| [report/](report/) | Entity-relationship diagram and data dictionary |
+| [requirements.md](requirements.md) | Functional requirements, non-functional requirements, and business rules |
+| README.md | Project overview and installation instructions |
+
+## 5. Database Design and Implementation
+
+ScholarLink uses a relational database model to manage the relationships between applicants, administrators, academic programs, applications, scholarships, and admission offers.
+
+The database implementation incorporates:
+
+- Primary keys, foreign keys, and integrity constraints.
+- Indexes for query optimization.
+- Views for reporting and controlled data access.
+- Stored procedures for admission and scholarship operations.
+- Triggers for maintaining application status history.
+- Transactions and row-level locking to prevent scholarship overallocation.
+- Role-based database access control.
+- SQL aggregation, common table expressions, and window functions.
+
+### Database Scripts
+
+| Script | Purpose |
+|---|---|
+| [00_accounts.sql](database/00_accounts.sql) | Database account initialization |
+| [01_schema.sql](database/01_schema.sql) | Database schema and integrity constraints |
+| [02_seed_data.sql](database/02_seed_data.sql) | Synthetic dataset initialization |
+| [03_indexes.sql](database/03_indexes.sql) | Index creation and query optimization |
+| [04_views.sql](database/04_views.sql) | Database views |
+| [05_procedures.sql](database/05_procedures.sql) | Stored procedures and business operations |
+| [06_triggers.sql](database/06_triggers.sql) | Automated database operations and status history |
+| [07_security.sql](database/07_security.sql) | Access privileges and database security |
+| [08_reporting.sql](database/08_reporting.sql) | Analytical and reporting queries |
+| [09_performance_tests.sql](database/09_performance_tests.sql) | Query performance testing |
+| [10_test_cases.sql](database/10_test_cases.sql) | Database validation and test cases |
+
+The additional [08_portal.sql](backend/08_portal.sql) script provides database extensions required by the web application. It is independent of `08_reporting.sql` and is executed automatically during local web application setup.
+
+## 6. Sample Dataset
+
+The initial dataset represents a simulated university admissions environment.
+
+| Entity | Number of Records |
+|---|---:|
+| Colleges | 4 |
+| Majors | 10 |
+| Admission Periods | 3 |
+| Scholarships | 11 |
+| Administrators | 20 |
+| Applicants | 1,500 |
+| Applications | 1,500 |
+| Application Preferences | 2,450 |
+| Academic Records | 3,000 |
+| Supporting Documents | 4,326 |
+| Interviews | 549 |
+| Admission Offers | 331 |
+| Scholarship Awards | 456 |
+| Application Status History Records | 6,167 |
+
+These figures represent the initial seed dataset. Application activity may change the totals after initialization.
+
+## 7. Application Workflow
+
+### Applicant Workflow
+
+1. Create an applicant account and sign in.
+2. Complete personal and academic information.
+3. Upload supporting documents.
+4. Select and rank preferred majors.
+5. Submit the application.
+6. Track the admission decision.
+7. Accept or decline an admission offer.
+
+### Administrator Workflow
+
+1. Sign in to the administrator dashboard.
+2. Locate submitted applications and assigned cases.
+3. Review applicant information and verify supporting documents.
+4. Schedule interviews and record evaluation results.
+5. Assess scholarship eligibility and available capacity.
+6. Approve or reject applications.
+7. Issue admission offers and monitor applicant responses.
+8. Review analytics and audit records.
+
+## 8. Analytics and Reporting 
+
+The reporting module supports administrative decision-making through interactive dashboards and SQL-based analytical queries.
+
+The [08_reporting.sql](database/08_reporting.sql) script contains seven reports.
+
+| No. | Report | Key Metrics |
 |---|---|---|
-| Hoang Thanh An | V202502760 | Project management, database design, and SQL |
-| Dang Gia Han | V202502987 | Authentication, student profiles, and applications |
-| Nguyen Thi Diep Chi | V202502100 | Donor management, donations, and awards |
-| Ninh Thi Viet Ha | V202502329 | Frontend, dashboards, and reporting |
+| 1 | Admission Overview | Submitted applications, review queue, issued offers, and acceptance rates |
+| 2 | Application and Offer Trends | Daily, weekly, monthly, and annual activity |
+| 3 | Application Status Distribution | Application counts by college and admission status |
+| 4 | First-Choice Major Demand | Major popularity, rankings, and application shares |
+| 5 | Admission Offer Outcomes | Accepted, declined, expired, and pending offers |
+| 6 | Scholarship Distribution | Scholarship tiers and approved tuition coverage |
+| 7 | Scholarship Slot Utilization | Maximum, reserved, consumed, and remaining slots |
 
-All members will contribute to testing, documentation, and the final presentation.
+The reporting queries use SQL aggregation, date grouping, common table expressions, window functions, and conditional calculations.
 
-## 7. Project Timeline
+The web dashboard provides interactive daily, monthly, and annual visualizations. Weekly analysis is additionally available through the SQL reporting script.
 
-| Period | Planned Activities | Deliverables |
+To execute the reporting queries in MySQL Workbench, select the intended database schema and run `database/08_reporting.sql`.
+
+## 9. Online Demonstration
+
+**Live Website:** [https://scholarlink-admissions.vercel.app](https://scholarlink-admissions.vercel.app/)
+
+The online demonstration allows users to explore the application without installing local software.
+
+| Feature | Local Version | Online Demo |
 |---|---|---|
-| Milestone 1 – Dec 13, 2026 | Topic selection, team registration, and project planning | GitHub repository and README |
-| Week 1 | Database design and normalization | ER diagram and relational schema |
-| Week 2 | Database implementation, sample data, and authentication | SQL scripts and initial backend |
-| Week 3 | Develop the main features and user interfaces | Working web application |
-| Week 4 | Integration, testing, bug fixes, and documentation | Final application, report, and presentation |
+| Database | MySQL | PostgreSQL |
+| Hosting | Local machine | Vercel |
+| Installation | Required | Browser access |
+| Primary Purpose | Database implementation and academic assessment | Application demonstration |
+
+The MySQL implementation in this repository is the primary database deliverable for COMP3030. The online demonstration uses a separate PostgreSQL deployment with independent data storage.
+
+All users accessing the online demonstration share a centralized PostgreSQL database. Newly submitted applications, review decisions, and scholarship allocations are persisted and reflected in the corresponding dashboards upon refresh.
+The online demonstration operates independently of the local MySQL environment. The MySQL implementation remains the primary database deliverable for COMP3030.
+
+## 13. Team Members
+
+| Team Member | Student ID |
+|---|---|
+| Hoang Thanh An | V202502760 |
+| Dang Gia Han | V202502987 |
+| Nguyen Thi Diep Chi | V202502100 |
+| Ninh Thi Viet Ha | V202502329 |
+
+---
+
+**VinUniversity**  
+College of Engineering and Computer Science  
+COMP3030 – Databases and Database Systems  
+Fall 2026
+
+*ScholarLink is a student-developed academic prototype inspired by university admissions processes. It is not an official VinUniversity admissions platform.*
