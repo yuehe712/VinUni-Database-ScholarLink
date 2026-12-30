@@ -13,7 +13,7 @@ def create_app(config=None, service=None, *, upload_mb=5):
     app = Flask(__name__, static_folder=None)
     app.config.update(
         SECRET_KEY=config["secret"],
-        SESSION_COOKIE_NAME="scholarlink_sid",
+        SESSION_COOKIE_NAME="sl3_" + config.get("prefix", "test") + "sid",
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Strict",
         SESSION_COOKIE_SECURE=os.getenv("SCHOLARLINK_HTTPS") == "1",
@@ -22,6 +22,7 @@ def create_app(config=None, service=None, *, upload_mb=5):
         TRUSTED_HOSTS=["localhost", "127.0.0.1"],
     )
     service = service or Service(config)
+    app.extensions["scholarlink"] = service
     app.register_blueprint(portal(service, upload_mb=upload_mb))
 
     @app.errorhandler(Exception)

@@ -250,7 +250,7 @@ nav button[data-act="view:review"]{gap:9px;white-space:nowrap}
  .case-tools{gap:6px}
  .case-tools .searchbox{flex-basis:178px;gap:5px;padding-inline:7px}
  .case-tools select{flex-basis:106px}
- .case-tools select[name="major"],.case-tools select[name="round"]{flex-basis:96px}
+ .case-tools select[name="major"]{flex-basis:96px}
  .case-tools select[name="status"]{flex-basis:134px}
  .case-tools select[name="sort"]{flex-basis:101px}
 }
@@ -327,3 +327,14 @@ nav button[data-act="view:review"]{gap:9px;white-space:nowrap}
  .section-tabs button{font-size:12px;gap:4px;letter-spacing:-.01em}
  .view-count{font-size:11px;padding-inline:4px}
 }
+
+/* Phase 3 reporting controls and reviewer handoff */
+.toolbar.report-filters{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px}
+.report-filters>select{flex:1 1 155px;min-width:0;max-width:320px}
+.report-filters>label{display:grid;gap:6px;min-width:144px;font-size:12px;font-weight:600}
+.report-filters input[type=date]{font:inherit;width:100%;min-height:40px}
+#linkTo{display:grid;gap:8px;max-height:190px;overflow:auto}
+#linkTo label{overflow-wrap:anywhere}
+form[data-form=reassign]{margin-top:20px}
+form[data-form=reassign] hr{border:0;border-top:1px solid #d9e2ef;width:100%}
+@media(max-width:640px){.report-filters>label,.report-filters>select{flex:1 1 44%;max-width:100%;min-width:120px}}

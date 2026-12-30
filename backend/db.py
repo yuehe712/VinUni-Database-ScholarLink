@@ -1,6 +1,7 @@
 """MySQL access. Every call uses the dedicated local runtime role."""
 
-import json, os
+import json
+import os
 from contextlib import contextmanager
 from pathlib import Path
 from datetime import datetime, date
@@ -8,13 +9,22 @@ from decimal import Decimal
 from backend.portal import UserError
 
 ROOT = Path(__file__).resolve().parents[1]
-CONFIG = Path(os.getenv("SCHOLARLINK_CONFIG", str(ROOT / "backend" / ".private" / "settings.json")))
+CONFIG = Path(
+    os.getenv("SCHOLARLINK_CONFIG", str(ROOT / "backend" / ".private" / "phase3.json"))
+)
 
 
 def settings():
     if not CONFIG.exists():
-        raise SystemExit("Run python -m backend.setup_db first, or use bash backend/start.command.")
-    return json.loads(CONFIG.read_text())
+        raise SystemExit(
+            "Run python -m backend.setup_db first, or use bash backend/start.command."
+        )
+    cfg = json.loads(CONFIG.read_text())
+    if cfg.get("version") != 3 or "lookup" not in cfg:
+        raise SystemExit(
+            "Incompatible local configuration. Use a separate Phase 3 config path."
+        )
+    return cfg
 
 
 def connect(config, role):
@@ -29,7 +39,7 @@ def connect(config, role):
         time_zone="+07:00",
         charset="utf8mb4",
         connection_timeout=6,
-        use_pure=True
+        use_pure=True,
     )
 
 

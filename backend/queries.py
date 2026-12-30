@@ -1,4 +1,4 @@
-"""Read models. The submission directory is separate from assigned review cases."""
+"""Read models. Case details are restricted to their owner or assigned administrator."""
 
 import json
 from .db import rows, one, ident
@@ -19,23 +19,17 @@ def catalog(db, staff):
         db,
         "SELECT AdmissionPeriodID id,AcademicYear name,OpeningDate AS `start`,ClosingDate AS `end`,Status status FROM admission_period ORDER BY AcademicYear",
     )
-    rounds = rows(
-        db,
-        "SELECT RoundID id,RoundName name,AdmissionPeriodID period,OpeningDate AS `start`,ClosingDate AS `end`,Status status FROM admission_round ORDER BY OpeningDate",
-    )
     available = rows(
         db, "SELECT AdmissionPeriodID period,MajorID major FROM admission_period_major"
     )
     for p in periods:
-        p["rounds"] = [x for x in rounds if x["period"] == p["id"]]
         p["majors"] = [x["major"] for x in available if x["period"] == p["id"]]
     scholarships = []
     if staff:
         scholarships = rows(
             db,
             """SELECT ScholarshipID id,ScholarshipName name,Category category,DiscountPercent rate,
-           EligibilityCriteria criteria,CapacityMode capacity,IF(Archived,'Archived',Status) status,
-           StartsOn AS `start`,EndsOn AS `end` FROM scholarship ORDER BY ScholarshipID""",
+           EligibilityCriteria criteria,CapacityMode capacity,Status status,RuleCode ruleCode,EligibilityScope scope FROM scholarship ORDER BY ScholarshipID""",
         )
         link = rows(db, "SELECT ScholarshipID,MajorID FROM scholarship_major")
         for s in scholarships:
@@ -46,7 +40,7 @@ def catalog(db, staff):
 
 
 def reports(db):
-    base = "intake AS period,round_id AS `round`,college,major,dt AS `date`,n"
+    base = "intake AS period,college,major,dt AS `date`,n"
     submissions = rows(
         db,
         "SELECT "
@@ -55,10 +49,13 @@ def reports(db):
           SUM(n) OVER(PARTITION BY intake,major ORDER BY dt RANGE UNBOUNDED PRECEDING) AS majorRunningTotal
           FROM web_submissions""",
     )
-    offers = rows(db, "SELECT " + base + ",accepted FROM web_offer_totals")
-    awards = rows(db, "SELECT " + base + ",ids,rate FROM web_discounts")
-    for row in awards:
-        row["ids"] = [int(v) for v in row["ids"].split(",") if v]
+    offers = rows(
+        db,
+        "SELECT "
+        + base
+        + ",tier,accepted,declined,expired,pending FROM web_offer_totals",
+    )
+    awards = rows(db, "SELECT " + base + ",tier,rate FROM web_discounts")
     slots = rows(
         db,
         """SELECT SlotAllocationID id,CollegeID college,ScholarshipID scholarship,AdmissionPeriodID period,
@@ -88,7 +85,7 @@ def get_profile(db, config, user, a, *, read_only=False):
             one(
                 db,
                 """SELECT SubmittedName name,SubmittedEmail email,PreferredName preferred,Gender gender,
-           PhoneNumber phone,CurrentAddress address,PermanentAddress permanent,Ethnicity ethnicity,
+           PhoneNumber phone,CurrentCountry currentCountry,CurrentProvinceOrCity currentProvinceOrCity,CurrentWardOrCommune currentWardOrCommune,CurrentStreetAddress currentStreetAddress,PermanentCountry permanentCountry,PermanentProvinceOrCity permanentProvinceOrCity,PermanentWardOrCommune permanentWardOrCommune,PermanentStreetAddress permanentStreetAddress,Ethnicity ethnicity,
            Religion religion,PersonalEssay essay,w.Curriculum curriculum FROM profile_version
            LEFT JOIN web_case w USING(ApplicationID) WHERE ApplicationID=%s""",
                 (aid,),
@@ -142,6 +139,36 @@ def get_profile(db, config, user, a, *, read_only=False):
           LEFT JOIN web_file f ON f.ApplicationID=d.ApplicationID AND f.FileKey=d.FileReference
           WHERE d.ApplicationID=%s ORDER BY d.DocumentID"""
         )
+        by_doc = {d["id"]: d for d in docs}
+        if by_doc and user["role"] == "Administrator":
+            for table, key, source, label in [
+                (
+                    "activity_document",
+                    "ActivityID",
+                    "extracurricular_activity",
+                    "e.ActivityName",
+                ),
+                ("award_document", "AwardID", "award_and_honor", "e.AwardName"),
+                (
+                    "test_result_document",
+                    "TestResultID",
+                    "standardized_test_result",
+                    "e.TestName",
+                ),
+                (
+                    "academic_document",
+                    "AcademicRecordID",
+                    "academic_record",
+                    "CONCAT('Grade ',e.GradeLevel,' / ',e.Semester)",
+                ),
+            ]:
+                for link in query(
+                    f"SELECT x.DocumentID,{label} AS label FROM {table} x JOIN {source} e USING({key}) WHERE e.ApplicationID=%s ORDER BY x.{key}"
+                ):
+                    if link["DocumentID"] in by_doc:
+                        by_doc[link["DocumentID"]].setdefault("related", []).append(
+                            link["label"]
+                        )
         p["docs"] = [dict(name=d["name"], type=d["type"]) for d in docs]
         if user["role"] == "Administrator" and not read_only:
             a["evidence"] = docs + [
@@ -189,7 +216,7 @@ def cases(db, config, user, aid=None):
         db,
         """SELECT a.ApplicationID id,ap.UserID AS `owner`,a.ApplicantID applicantId,
      a.AdmissionPeriodID period,a.Status status,a.SubmittedAt submitted,p.SubmittedName name,p.SubmittedEmail email,
-     i.ScheduledFor AS `when`,i.RecordedAt recorded,i.Outcome outcome, c.RoundID AS `round`,
+     i.ScheduledFor AS `when`,i.RecordedAt recorded,(SELECT FullName FROM user WHERE UserID=i.RecordedBy) recordedBy,i.Outcome outcome, a.AssignedAdminID reviewerId,(SELECT FullName FROM user WHERE UserID=a.AssignedAdminID) reviewerName,
      COALESCE(c.Revision,0) revision """
         + join
         + """ LEFT JOIN profile_version p ON p.ApplicationID=a.ApplicationID
@@ -235,13 +262,26 @@ def cases(db, config, user, aid=None):
                 )
                 if h:
                     a["history"].append(h)
+    actors = (
+        """ ,(SELECT FullName FROM user WHERE UserID=original.ApprovedBy) approvedBy,
+                 (SELECT FullName FROM user WHERE UserID=original.IssuedBy) issuedBy,
+                 (SELECT FullName FROM user WHERE UserID=original.DiscountAppliedBy) appliedBy """
+        if staff
+        else ""
+    )
+    issuer = (
+        " JOIN admission_offer original ON original.OfferID=o.OfferID " if staff else ""
+    )
     offers = rows(
         db,
         """SELECT o.ApplicationID,o.OfferID id,o.SelectedMajorID major,o.ApprovedDiscountPercent rate,
       o.OfferStatus status,o.ApprovedAt approved,o.IssuedAt issued,o.ResponseDeadline deadline,
       o.RespondedAt responded,o.ExpiredAt expired,o.DiscountAppliedAt applied,o.ScholarshipComponents parts"""
+        + actors
         + join
-        + "JOIN web_offers o ON o.ApplicationID=a.ApplicationID WHERE "
+        + "JOIN web_offers o ON o.ApplicationID=a.ApplicationID "
+        + issuer
+        + " WHERE "
         + scope
         + ("" if staff else " AND o.IssuedAt IS NOT NULL"),
         bind,
@@ -259,63 +299,11 @@ def cases(db, config, user, aid=None):
             )
             for c in parts
         ]
-        if staff:
-            offer.update(
-                approvedBy=user["name"], issuedBy=user["name"], appliedBy=user["name"]
-            )
         lookup[offer.pop("ApplicationID")]["offer"] = offer
     if not staff or aid is not None:
         for a in result:
             get_profile(db, config, user, a)
     return result
-
-
-def submission_directory(db, user, aid=None):
-    """Admin-only summaries. Load profile fields separately for a single submission."""
-    if user["role"] != "Administrator":
-        raise PermissionError()
-    sql = """
-        SELECT a.ApplicationID id, a.AdmissionPeriodID period, a.ApplicantID applicantId,
-               ap.UserID AS `owner`, a.Status status, a.SubmittedAt submitted,
-               a.AssignedAdminID reviewerId, u.FullName reviewerName,
-               p.SubmittedName name, c.RoundID AS `round`, f.MajorID firstMajor,
-               i.Outcome outcome, o.ApprovedDiscountPercent rate,
-               (SELECT GROUP_CONCAT(sa.ScholarshipID) FROM scholarship_award sa
-                 WHERE sa.OfferID=o.OfferID) AS awards
-          FROM application a
-          JOIN applicant ap ON ap.ApplicantID=a.ApplicantID
-          LEFT JOIN user u ON u.UserID=a.AssignedAdminID
-          LEFT JOIN profile_version p ON p.ApplicationID=a.ApplicationID
-          LEFT JOIN application_preference f ON f.ApplicationID=a.ApplicationID AND f.PreferenceRank=1
-          LEFT JOIN web_case c ON c.ApplicationID=a.ApplicationID
-          LEFT JOIN interview i ON i.ApplicationID=a.ApplicationID
-          LEFT JOIN admission_offer o ON o.ApplicationID=a.ApplicationID
-         WHERE a.SubmittedAt IS NOT NULL AND a.Status <> 'Draft'"""
-    params = ()
-    if aid is not None:
-        sql += " AND a.ApplicationID=%s"
-        params = (ident(aid),)
-    result = rows(db, sql + " ORDER BY a.ApplicationID DESC", params)
-    for a in result:
-        a["prefs"] = [a.pop("firstMajor")]
-        rate, awards = a.pop("rate"), a.pop("awards")
-        if rate is not None:
-            a["offer"] = dict(rate=rate, components=[dict(id=int(s)) for s in (awards or "").split(",") if s])
-    return result
-
-
-def submission_profile(db, user, aid):
-    result = submission_directory(db, user, ident(aid))
-    if not result:
-        raise PermissionError()
-    a = result[0]
-    a["prefs"] = [r["major"] for r in rows(
-        db, "SELECT MajorID major FROM application_preference WHERE ApplicationID=%s ORDER BY PreferenceRank",
-        (aid,),
-    )]
-    # No identity decryption, attachment content, or workflow controls in this projection.
-    get_profile(db, None, user, a, read_only=True)
-    return a
 
 
 def staff_lists(db, user):
@@ -326,10 +314,9 @@ def staff_lists(db, user):
      WHERE a.AssignedAdminID=%s AND a.SubmittedAt IS NOT NULL""",
         (user["id"],),
     )
-    logs = rows(
+    reviewers = rows(
         db,
-        """SELECT e.EventType event,e.EventResult result,
-       DATE_ADD(e.CreatedAt,INTERVAL 7 HOUR) AS `at`,IF(e.UserID IS NULL,'Guest',CONCAT('User #',e.UserID)) AS `by`
-       FROM security_event_log e ORDER BY e.EventID DESC LIMIT 500""",
+        """SELECT d.UserID id,u.FullName name FROM administrator d JOIN user u USING(UserID)
+    WHERE u.AccountStatus='Active' AND u.Role='Administrator' ORDER BY u.FullName,d.UserID""",
     )
-    return dict(users=accounts, logs=logs, directory=submission_directory(db, user))
+    return dict(users=accounts, reviewers=reviewers)

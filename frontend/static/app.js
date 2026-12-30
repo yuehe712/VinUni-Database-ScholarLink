@@ -51,15 +51,15 @@ function go(key,status,restore=false){
 }
 function setSession(user){
  casePositions.clear();page='overview';catalogueTab='majors';
- me=user;draft=null;period=db.periods?.find(p=>p.status==='Open')?.id||db.periods?.at(-1)?.id;
+ me=user;draft=null;period=db.periods?.find(isOpen)?.id||db.periods?.at(-1)?.id;
  go(reporting()?'reports':admin()?'review':'overview');
 }
 async function reload(){
  db=await api('workspace');me=db.user;
 }
 async function change(action,x={},msg='Changes saved'){
- const keep=focusID;
- if(demo)demoAction(action,x);else{await api('actions/'+action,x);await reload();if(action==='save')draft=clone(mine())}
+ const keep=action==='reassign'?null:focusID;
+ if(demo)demoAction(action,x);else{await api('actions/'+action,x);await reload();if(action==='save'||action==='copy')draft=clone(mine());if(action==='reassign')focusID=null}
  closeDialog();render();
  if(keep&&admin()&&x.id===keep&&action!=='entity'){
   await openCase(keep,action==='verify'?'evidence':'decision');
@@ -69,7 +69,7 @@ async function change(action,x={},msg='Changes saved'){
 async function saveDraft(){
  ensure(draft&&draft.status==='Draft','No editable draft.');
  ensure(words(draft.profile.essay)<=400,'The personal statement exceeds 400 words.');
- await change('save',{id:draft.id,profile:draft.profile,prefs:draft.prefs,round:draft.round,revision:draft.revision??0},'Draft saved');
+ await change('save',{id:draft.id,profile:draft.profile,prefs:draft.prefs,revision:draft.revision??0},'Draft saved');
 }
 function demoPicker(){
  const custom=db.users.filter(u=>u.id!==2&&u.role==='Applicant'&&u.dirty&&u.status==='Active'&&demoAuth.has(u.id));
@@ -88,7 +88,7 @@ function findCases(q=''){
 }
 function searchDialog(){
  if(!admin()||reporting())return;
- dialog('Search all applications','<input id="lookup" aria-label="Applicant, ID or reviewer" placeholder="Applicant, ID or reviewer"><div id="hits"></div>');findCases();$('#lookup').focus();
+ dialog('Search assigned applications','<input id="lookup" aria-label="Applicant, ID or reviewer" placeholder="Applicant, ID or reviewer"><div id="hits"></div>');findCases();$('#lookup').focus();
 }
 async function authSubmit(k,v){
  if(!demo){
@@ -144,7 +144,7 @@ async function handle(action){
  case 'search':searchDialog();return;
  case 'account':dialog('My account',`<div class="stack">${kv('Name',me.name)}${kv('Email',me.email)}${kv('Role',me.role)}${demo?button('Switch demo role','demo','switch'):''}${button('Sign out','logout','exit')}</div>`);return;
  case 'notifications':dialog('Notifications',notifications().map(([title,act])=>row(title,'',mini('right',act,'Open'))).join('')||empty('You’re up to date.'));return;
- case 'help':if(reporting()){dialog('Reporting access','<p>Read-only MySQL aggregates. Refresh after changes to the database. Filter scholarships by merit tier. No applicant identities are loaded.</p>');return}dialog('Using ScholarLink','<div class="stack"><p>'+(admin()?'Applications opens your review queue. All applications lists every submission for this intake and its reviewer. You can view other reviewers’ files in read-only mode. Use Submitted for new files or Under review to resume. Next in queue follows your filters and sort order. Open Interviews to record an outcome or Offers to check a deadline.</p><p>Analytics contains Overview and Reports. Find scholarship slots under Scholarships. Settings contains academic setup and applicant accounts.':'Complete your profile and rank up to three different majors. Once submitted, your profile is locked. Check Admission offer for the response deadline.')+'</p>'+(demo?'<p>Use Switch demo role to try both sides. The simulation clock starts on December 24, 2026. Only synthetic data belongs here.</p>'+button('Switch demo role','demo','switch'):'')+'</div>');return;
+ case 'help':if(reporting()){dialog('Reporting access','<p>Read-only MySQL aggregates. Refresh after changes to the database. Filter scholarships by merit tier. No applicant identities are loaded.</p>');return}dialog('Using ScholarLink','<div class="stack"><p>'+(admin()?'Applications opens your review queue. Assigned applications lists your cases for this intake. Analytics shows aggregate results across reviewers. Use Submitted for new files or Under review to resume. Next in queue follows your filters and sort order. Open Interviews to record an outcome or Offers to check a deadline.</p><p>Analytics contains Overview and Reports. Find scholarship slots under Scholarships. Settings contains academic setup and applicant accounts.':'Complete your profile and rank up to three different majors. Once submitted, your profile is locked. Check Admission offer for the response deadline.')+'</p>'+(demo?'<p>Use Switch demo role to try both sides. The simulation clock starts on December 24, 2026. Only synthetic data belongs here.</p>'+button('Switch demo role','demo','switch'):'')+'</div>');return;
  case 'demo':if(demo)demoPicker();return;
  case 'role':if(demo){const u=byId(db.users,v);ensure(u?.status==='Active','This account is inactive.');if(me)record('LOGOUT');record('LOGIN_SUCCESS','Success',u.name);persist();setSession(u)}return;
  case 'logout':if(demo){record('LOGOUT');persist()}else{db=await api('auth/logout',{})}authPage='login';setSession(null);return;
@@ -177,11 +177,14 @@ async function handle(action){
  case 'expire':if(demo)await change('expire',{},'Overdue offers processed');return;
  case 'audit':filters={type:v};pageNum=1;render();return;
  case 'catalog':catalogueTab=v;go('academics');return;
- case 'periodRounds':periodRounds(+v);return;
- case 'roundEditor':editEntity('rounds',z?+z:null,+v);return;
+
+
  case 'edit':editEntity(v,z?+z:null);return;
- case 'delete':confirmAction('Delete this draft?','Only drafts with no linked records can be deleted.','removeEntity:'+v+':'+z,'Delete',true);return;
- case 'removeEntity':await change('entity',{id:+z,key:v,remove:true,period});return;
+
+
+ case 'sameAddress':for(const suffix of ['Country','ProvinceOrCity','WardOrCommune','StreetAddress'])draft.profile['permanent'+suffix]=draft.profile['current'+suffix]||'';render();return;
+ case 'copyPrompt':confirmAction('Copy previous details?','This replaces unsaved entries. Upload new documents and choose your majors again.','copy:'+v,'Copy profile');return;
+ case 'copy':await change('copy',{id:mine().id,source:+v},'Profile copied. Check your details.');return;
  case 'create':await change('create',{period},'Draft created');go('profile');return;
  case 'part':part=+v;page=part<6?'profile':'application';render();window.scrollTo(0,0);return;
  case 'add':draft.profile[v].push(v==='grades'?{scale:'10'}:{});render();return;
@@ -213,10 +216,12 @@ async function submitForm(form){
    if(v.item)await change('verify',{id,item:+v.item,type:v.type,decision:'Rejected',reason});
    else await change('reject',{id,reason});return;
  }
+ if(k==='reassign'){await change(k,{id,newAdmin:+v.newAdmin},'Application reassigned');return}
  if(k==='schedule')await change(k,{id,when:v.when+':00'});
  if(k==='result')await change(k,{id,result:v.result});
+ if(k==='approve')scholarshipRate([+v.merit,...data.getAll('awards').map(Number)].filter(Boolean).map(scholarship));
  if(k==='approve')await change(k,{id,major:+v.major,awards:[+v.merit,...data.getAll('awards').map(Number)].filter(Boolean),confirmed:!!v.confirmed},'Terms approved');
- if(k==='issue')await change(k,{id,offer:activeCase().offer.id,deadline:v.deadline+':00'},'Offer issued');
+ if(k==='issue')await change(k,{id,offer:activeCase().offer.id,},'Offer issued');
 }
 async function run(fn){
  if(busy)return;busy=true;
@@ -244,7 +249,10 @@ document.addEventListener('change',e=>run(async()=>{
  }
  if(t.id.startsWith('granularity')){group=t.value;render();return}
  if(t.hasAttribute('data-filter')){
-  if(['round','yearScope','major','college'].includes(t.name))delete filters.trendYear;
+  if(['from','to','yearScope','major','college','tier'].includes(t.name)){
+   if((t.name==='from'&&filters.to&&t.value>filters.to)||(t.name==='to'&&t.value&&t.value<filters.from)){t.value=filters[t.name]||'';throw Error('Choose a start date no later than the end date.')}
+   for(const key of ['trendYear','trendMonth','trendEnd'])delete filters[key];
+  }
   filters[t.name]=t.value;pageNum=1;render();return;
  }
  if(t.id==='admitMajor'){$('#casebody').innerHTML=awardForm(activeCase(),+t.value);return}
@@ -253,7 +261,7 @@ document.addEventListener('change',e=>run(async()=>{
    $('#total').textContent=scholarshipRate([+f.get('merit'),...f.getAll('awards').map(Number)].filter(Boolean).map(scholarship))+'%';return;
  }
  if(t.id==='docType'){
-   const key=docLinks[t.value];$('#linkTo').innerHTML=key?selectField('docLink','Related entry',draft.profile[key].map((x,i)=>[i,x.name]),0,'id="docLink"'):'';return;
+   const key=docLinks[t.value];$('#linkTo').innerHTML=key?draft.profile[key].map((x,i)=>`<label class="inline"><input type="checkbox" name="docLink" value="${i}">${esc(x.name||'Entry '+(i+1))}</label>`).join('')||'<small>Add a matching entry first.</small>':'';return;
  }
  if(t.id==='upload'){await uploadFile(t.files[0]);return}
  if(t.closest('#editor')&&t.tagName==='SELECT')updateDraft(t);

@@ -2,37 +2,15 @@
 ALTER TABLE college ADD COLUMN ShortCode VARCHAR(12) NULL UNIQUE,
   ADD COLUMN ActiveFlag BOOLEAN NOT NULL DEFAULT TRUE;
 UPDATE college SET ShortCode=ELT(CollegeID,'CBM','CECS','CHS','CAS') WHERE CollegeID BETWEEN 1 AND 4;
-ALTER TABLE scholarship ADD COLUMN StartsOn DATE NULL, ADD COLUMN EndsOn DATE NULL,
-  ADD COLUMN Archived BOOLEAN NOT NULL DEFAULT FALSE,
-  ADD CONSTRAINT ck_scholarship_dates CHECK (StartsOn IS NULL OR EndsOn IS NULL OR EndsOn>=StartsOn);
-ALTER TABLE supporting_document MODIFY DocumentType
-  ENUM('Transcript','Certificate','TestScore','ActivityProof','IdentityDocument','CV') NOT NULL;
-ALTER TABLE standardized_test_result MODIFY TestName VARCHAR(80) NOT NULL;
-
-CREATE TABLE admission_round (
- RoundID INT PRIMARY KEY AUTO_INCREMENT,
- AdmissionPeriodID INT NOT NULL,
- RoundName VARCHAR(100) NOT NULL,
- OpeningDate DATE NOT NULL, ClosingDate DATE NOT NULL,
- Status ENUM('Planned','Open','Closed') NOT NULL,
- FOREIGN KEY (AdmissionPeriodID) REFERENCES admission_period(AdmissionPeriodID),
- UNIQUE(AdmissionPeriodID,RoundName), CHECK(ClosingDate>=OpeningDate)
-) ENGINE=InnoDB;
-INSERT INTO admission_round(AdmissionPeriodID,RoundName,OpeningDate,ClosingDate,Status)
- SELECT AdmissionPeriodID,'Main round',OpeningDate,ClosingDate,Status FROM admission_period;
-
 CREATE TABLE web_case (
  ApplicationID INT PRIMARY KEY,
- RoundID INT NULL,
  Curriculum VARCHAR(120) NULL,
  DraftData JSON NULL,
  Revision INT NOT NULL DEFAULT 0,
  Prepared BOOLEAN NOT NULL DEFAULT FALSE,
- FOREIGN KEY(ApplicationID) REFERENCES application(ApplicationID),
- FOREIGN KEY(RoundID) REFERENCES admission_round(RoundID)
+ FOREIGN KEY(ApplicationID) REFERENCES application(ApplicationID)
 ) ENGINE=InnoDB;
-INSERT INTO web_case(ApplicationID,RoundID)
- SELECT a.ApplicationID,r.RoundID FROM application a JOIN admission_round r USING(AdmissionPeriodID);
+INSERT INTO web_case(ApplicationID) SELECT ApplicationID FROM application;
 
 CREATE TABLE web_file (
  FileKey CHAR(48) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
@@ -53,23 +31,15 @@ CREATE TABLE web_session (
 CREATE TABLE web_attempt (
  Bucket BINARY(32) PRIMARY KEY, StartedAt DATETIME NOT NULL, Attempts INT NOT NULL
 ) ENGINE=InnoDB;
--- Keep one sign-in enabled review desk for new applications in the teaching instance.
-CREATE TABLE web_reviewer (
- UserID INT PRIMARY KEY, FOREIGN KEY (UserID) REFERENCES administrator(UserID)
-) ENGINE=InnoDB;
-INSERT INTO web_reviewer(UserID) VALUES(1);
-
 DELIMITER $$
 CREATE TRIGGER web_submission_gate BEFORE UPDATE ON application FOR EACH ROW
 BEGIN
  IF OLD.Status='Draft' AND NEW.Status='Submitted' THEN
    IF NOT EXISTS (
-     SELECT 1 FROM web_case c JOIN admission_round r ON r.RoundID=c.RoundID
-     WHERE c.ApplicationID=OLD.ApplicationID AND c.Prepared=TRUE
-       AND r.AdmissionPeriodID=OLD.AdmissionPeriodID AND r.Status='Open'
-       AND CURRENT_DATE BETWEEN r.OpeningDate AND r.ClosingDate FOR SHARE
+     SELECT 1 FROM web_case c
+     WHERE c.ApplicationID=OLD.ApplicationID AND c.Prepared=TRUE FOR SHARE
    ) THEN
-     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Save a complete application in an open round';
+     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Save a complete application before submitting';
    END IF;
  END IF;
 END$$
@@ -82,40 +52,27 @@ BEGIN
       WHERE d.ApplicationID=NEW.ApplicationID AND d.FileReference=web_file.FileKey);
  END IF;
 END$$
-CREATE TRIGGER web_award_dates BEFORE INSERT ON scholarship_award FOR EACH ROW
-BEGIN
- IF NOT EXISTS(SELECT 1 FROM scholarship WHERE ScholarshipID=NEW.ScholarshipID
-    AND Archived=FALSE AND (StartsOn IS NULL OR StartsOn<=CURRENT_DATE)
-    AND (EndsOn IS NULL OR EndsOn>=CURRENT_DATE) FOR SHARE) THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Scholarship outside active dates';
- END IF;
-END$$
 DELIMITER ;
 
--- Aggregate daily facts retain round and selected vs first-choice attribution.
+-- Separate cohorts keep one row per offer before grouping.
 CREATE SQL SECURITY DEFINER VIEW web_submissions AS
- SELECT a.AdmissionPeriodID AS intake, w.RoundID AS round_id, m.CollegeID AS college,
+ SELECT a.AdmissionPeriodID AS intake, m.CollegeID AS college,
  p.MajorID AS major, DATE(a.SubmittedAt) AS dt, a.Status AS state, COUNT(*) AS n
- FROM application a JOIN web_case w USING(ApplicationID)
- JOIN application_preference p USING(ApplicationID) JOIN major m USING(MajorID)
+ FROM application a JOIN application_preference p USING(ApplicationID) JOIN major m USING(MajorID)
  WHERE p.PreferenceRank=1 AND a.SubmittedAt IS NOT NULL
- GROUP BY a.AdmissionPeriodID,w.RoundID,m.CollegeID,p.MajorID,DATE(a.SubmittedAt),a.Status;
+ GROUP BY a.AdmissionPeriodID,m.CollegeID,p.MajorID,DATE(a.SubmittedAt),a.Status;
 CREATE SQL SECURITY DEFINER VIEW web_offer_totals AS
- SELECT a.AdmissionPeriodID AS intake,w.RoundID AS round_id,m.CollegeID AS college,
- p.MajorID AS major,DATE(o.IssuedAt) AS dt,COUNT(*) AS n,SUM(o.OfferStatus='Accepted') AS accepted
- FROM admission_offer o JOIN application a USING(ApplicationID)
- JOIN web_case w USING(ApplicationID) JOIN application_preference p ON o.PreferenceID=p.PreferenceID
- JOIN major m ON m.MajorID=p.MajorID WHERE o.IssuedAt IS NOT NULL
- GROUP BY a.AdmissionPeriodID,w.RoundID,m.CollegeID,p.MajorID,DATE(o.IssuedAt);
+ SELECT AdmissionPeriodID AS intake, CollegeID AS college, SelectedMajorID AS major,
+ DATE(IssuedAt) AS dt, COALESCE(MeritScholarshipID,0) AS tier, COUNT(*) AS n,
+ SUM(OfferStatus='Accepted') AS accepted, SUM(OfferStatus='Declined') AS declined,
+ SUM(OfferStatus='Expired') AS expired, SUM(OfferStatus='Issued') AS pending
+ FROM vw_admission_offer_summary WHERE IssuedAt IS NOT NULL
+ GROUP BY AdmissionPeriodID,CollegeID,SelectedMajorID,DATE(IssuedAt),COALESCE(MeritScholarshipID,0);
 CREATE SQL SECURITY DEFINER VIEW web_discounts AS
- SELECT s.AdmissionPeriodID AS intake,w.RoundID AS round_id,s.CollegeID AS college,
- s.SelectedMajorID AS major,DATE(s.ApprovedAt) AS dt,s.ApprovedDiscountPercent AS rate,
- COALESCE(t.ids,'') AS ids,COUNT(*) AS n
- FROM vw_admission_offer_summary s JOIN web_case w USING(ApplicationID)
- LEFT JOIN (SELECT OfferID,GROUP_CONCAT(ScholarshipID ORDER BY ScholarshipID) AS ids
-            FROM scholarship_award GROUP BY OfferID) t USING(OfferID)
- GROUP BY s.AdmissionPeriodID,w.RoundID,s.CollegeID,s.SelectedMajorID,DATE(s.ApprovedAt),
- s.ApprovedDiscountPercent,COALESCE(t.ids,'');
+ SELECT AdmissionPeriodID AS intake, CollegeID AS college, SelectedMajorID AS major,
+ DATE(ApprovedAt) AS dt, ApprovedDiscountPercent AS rate, COALESCE(MeritScholarshipID,0) AS tier,
+ COUNT(*) AS n FROM vw_admission_offer_summary
+ GROUP BY AdmissionPeriodID,CollegeID,SelectedMajorID,DATE(ApprovedAt),ApprovedDiscountPercent,COALESCE(MeritScholarshipID,0);
 CREATE SQL SECURITY DEFINER VIEW web_offers AS SELECT * FROM vw_admission_offer_summary;
 
 DELIMITER $$
@@ -131,3 +88,13 @@ BEGIN
 END$$
 DELIMITER ;
 
+
+-- Revoke active sessions even if the web process exits after a password reset.
+DELIMITER $$
+CREATE TRIGGER web_revoke_sessions AFTER UPDATE ON `user` FOR EACH ROW
+BEGIN
+ IF NEW.AccountStatus <> 'Active' OR BINARY OLD.PasswordHash <> BINARY NEW.PasswordHash THEN
+   DELETE FROM web_session WHERE UserID=NEW.UserID;
+ END IF;
+END$$
+DELIMITER ;

@@ -1,6 +1,7 @@
 """Application service for the existing ScholarLink blueprint."""
 
-import io, time
+import io
+import time
 from flask import send_file
 from backend.mysql_bridge import execute_workflow
 from . import catalog, profiles, queries
@@ -13,7 +14,7 @@ def role(user):
 
 
 def workflow_input(action, data):
-    for key in ["id", "period", "offer", "item", "major"]:
+    for key in ["id", "period", "offer", "item", "major", "newAdmin"]:
         if key in data:
             ident(data[key])
     if action in ("verify", "reject"):
@@ -43,7 +44,7 @@ def workflow_input(action, data):
 
 class Service(Auth):
     def expire(self):
-        with session_db(self.config, "expiry") as db:
+        with session_db(self.config, "worker") as db:
             call(db, "CALL sp_expire_offers()")
 
     def workspace(self, user):
@@ -59,6 +60,23 @@ class Service(Auth):
         if staff:
             with session_db(self.config, "reporting") as db:
                 data.update(queries.reports(db))
+            from datetime import timedelta
+
+            with session_db(self.config, "auth") as db:
+                events = call(
+                    db,
+                    "CALL sec_security_events(%s,NULL,UTC_TIMESTAMP()-INTERVAL 365 DAY,UTC_TIMESTAMP()+INTERVAL 1 SECOND)",
+                    (user["id"],),
+                )
+                data["logs"] = [
+                    {
+                        "event": e["EventType"],
+                        "result": e["EventResult"],
+                        "by": ("User #" + str(e["UserID"])) if e["UserID"] else "Guest",
+                        "at": e["CreatedAt"] + timedelta(hours=7),
+                    }
+                    for e in reversed(events[-500:])
+                ]
         return scalar(data)
 
     def case(self, user, aid):
@@ -71,10 +89,7 @@ class Service(Auth):
             return scalar(result[0])
 
     def submission(self, user, aid):
-        if role(user) != "admin":
-            raise PermissionError()
-        with session_db(self.config, "admin") as db:
-            return scalar(queries.submission_profile(db, user, aid))
+        return self.case(user, aid)
 
     def upload(self, user, aid, file):
         if role(user) != "applicant":
@@ -121,6 +136,33 @@ class Service(Auth):
         if action not in (ADMIN if account == "admin" else APPLICANT):
             raise PermissionError()
         args = {}
+        if action == "entity" and data.get("key") == "users":
+            with session_db(self.config, "admin") as db:
+                uid, status = catalog.update_account(db, user, data)
+            with session_db(self.config, "auth") as db:
+                return call(
+                    db,
+                    "CALL sp_set_account_status(%s,%s,%s)",
+                    (user["id"], uid, status),
+                )
+        if action == "copy":
+            aid = ident(data["id"])
+            with session_db(self.config, "applicant") as db:
+                profiles.lock(db, user["id"], aid)
+                need(
+                    not one(
+                        db,
+                        "SELECT Revision FROM web_case WHERE ApplicationID=%s AND Revision>0",
+                        (aid,),
+                    ),
+                    "Copy only into a new, unsaved draft.",
+                )
+                db.commit()
+                return call(
+                    db,
+                    "CALL sp_copy_prior_profile(%s,%s,%s)",
+                    (user["id"], ident(data["source"]), aid),
+                )
         if action == "entity":
             with session_db(self.config, "admin") as db:
                 if data.get("key") != "slots":

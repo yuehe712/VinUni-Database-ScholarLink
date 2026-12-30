@@ -1,7 +1,13 @@
 """Server-side session, recovery and audit service."""
 
 from email.message import EmailMessage
-import hashlib, re, secrets, os, ssl, smtplib, logging
+import hashlib
+import re
+import secrets
+import os
+import ssl
+import smtplib
+import logging
 from concurrent.futures import ThreadPoolExecutor
 from argon2 import PasswordHasher, Type
 from argon2.exceptions import VerificationError
@@ -101,16 +107,6 @@ def mail_link(address, token):
         logging.warning("Could not deliver recovery email. Check SMTP configuration.")
 
 
-def replace_password(db, uid, pw):
-    write(db, "UPDATE user SET PasswordHash=%s WHERE UserID=%s", (HASHER.hash(pw), uid))
-    write(db, "DELETE FROM web_session WHERE UserID=%s", (uid,))
-    write(
-        db,
-        "DELETE FROM password_reset_token WHERE UserID=%s AND UsedAt IS NULL",
-        (uid,),
-    )
-
-
 class Auth:
     def __init__(self, config):
         self.config = config
@@ -125,7 +121,7 @@ class Auth:
                 db,
                 "SELECT "
                 + USER
-                + ",s.LastSeen<=UTC_TIMESTAMP()-INTERVAL 30 MINUTE AS timedout FROM web_session s JOIN user u USING(UserID) WHERE s.SessionHash=%s FOR UPDATE",
+                + ",s.LastSeen<=UTC_TIMESTAMP()-INTERVAL 30 MINUTE AS timedout FROM web_session s JOIN user u USING(UserID) WHERE s.SessionHash=%s FOR UPDATE OF s",
                 (h,),
             )
             if user and not user["timedout"] and user["status"] == "Active":
@@ -153,7 +149,7 @@ class Auth:
                 session.get("uid"),
                 "UNAUTHORIZED_ACCESS",
                 False,
-                request.endpoint or "portal",
+                "Session",
             )
 
     def auth(self, operation, data):
@@ -170,23 +166,23 @@ class Auth:
             if operation == "reset":
                 token = string(data.get("token"), 128)
                 pw = password(data.get("password"))
-                row = one(
-                    db,
-                    """SELECT t.UserID,t.ResetTokenID FROM password_reset_token t JOIN user u USING(UserID)
-                      WHERE t.TokenHash=%s AND t.UsedAt IS NULL AND t.ExpiresAt>UTC_TIMESTAMP()
-                       AND u.AccountStatus='Active' FOR UPDATE""",
-                    (digest(token),),
-                )
-                need(row, "This link has expired or was already used.")
-                uid = row["UserID"]
-                write(
-                    db,
-                    "UPDATE password_reset_token SET UsedAt=UTC_TIMESTAMP() WHERE ResetTokenID=%s",
-                    (row["ResetTokenID"],),
-                )
-                replace_password(db, uid, pw)
-                audit(db, uid, "PASSWORD_RESET_SUCCESS")
-                audit(db, uid, "PASSWORD_CHANGE")
+                import mysql.connector
+
+                try:
+                    call(
+                        db,
+                        "CALL sec_redeem_reset(%s,%s)",
+                        (digest(token), HASHER.hash(pw)),
+                    )
+                except mysql.connector.Error as exc:
+                    if exc.errno != 1644:
+                        raise
+                    db.rollback()
+                    audit(db, None, "PASSWORD_RESET_FAILURE", False, "PasswordReset")
+                    db.commit()
+                    raise UserError(
+                        "This link has expired or was already used."
+                    ) from None
                 session.clear()
                 return False
             email = email_address(data.get("email"))
@@ -197,46 +193,37 @@ class Auth:
                 return False
             if operation == "forgot":
                 allowed = bucket(db, "recovery:" + email, 3)
-                user = one(
-                    db,
-                    "SELECT UserID, Email FROM user WHERE Email=%s AND AccountStatus='Active' FOR UPDATE",
-                    (email,),
-                )
-                audit(
-                    db,
-                    user["UserID"] if user else None,
-                    "PASSWORD_RESET_REQUEST",
-                    allowed,
-                )
-                if (
-                    allowed
-                    and user
-                    and os.getenv("SMTP_HOST")
-                    and os.getenv("SMTP_FROM")
-                ):
+                db.commit()
+                if allowed:
                     token = secrets.token_urlsafe(32)
-                    write(
-                        db,
-                        """INSERT INTO password_reset_token(UserID,TokenHash,CreatedAt,ExpiresAt)
-                                VALUES (%s,%s,UTC_TIMESTAMP(),UTC_TIMESTAMP()+INTERVAL 15 MINUTE)""",
-                        (user["UserID"], digest(token)),
+                    result = call(
+                        db, "CALL sec_request_reset(%s,%s)", (email, digest(token))
                     )
-                    db.commit()
-                    MAILER.submit(mail_link, user["Email"], token)
+                    if (
+                        result
+                        and result[0]["DeliveryUserID"]
+                        and os.getenv("SMTP_HOST")
+                        and os.getenv("SMTP_FROM")
+                    ):
+                        MAILER.submit(mail_link, email, token)
+                else:
+                    audit(db, None, "PASSWORD_RESET_REQUEST", False, "PasswordReset")
                 return False
             need(operation == "login")
             pw = password(data.get("password"), 1)
             allowed = bucket(db, "login:" + email, 5)
             u = one(
                 db,
-                "SELECT "
-                + USER
-                + ",u.PasswordHash AS hash FROM user u WHERE u.Email=%s FOR UPDATE",
+                "SELECT u.UserID AS id,u.AccountStatus AS status FROM user u WHERE u.Email=%s FOR SHARE",
                 (email,),
+            )
+            found = (
+                call(db, "CALL sec_login_lookup(%s)", (email,)) if allowed and u else []
             )
             if (
                 not allowed
-                or not verify(u["hash"] if u else DUMMY, pw)
+                or not verify(found[0]["PasswordHash"] if found else DUMMY, pw)
+                or not found
                 or not u
                 or u["status"] != "Active"
             ):

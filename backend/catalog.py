@@ -1,27 +1,16 @@
 """Validated administration writes. IDs and values are always passed separately from SQL."""
 
 import re
+import json
 from decimal import Decimal, InvalidOperation
-from .db import one, rows, write, need, ident, string, enum, check_date
-from .auth import audit
+from .db import one, rows, write, need, ident, string, enum, call
 
 TABLES = {
     "colleges": ("college", "CollegeID"),
     "majors": ("major", "MajorID"),
     "periods": ("admission_period", "AdmissionPeriodID"),
-    "rounds": ("admission_round", "RoundID"),
     "scholarships": ("scholarship", "ScholarshipID"),
 }
-
-
-def dates(v, optional=False):
-    start = check_date(v.get("start")) if not optional or v.get("start") else None
-    end = check_date(v.get("end")) if not optional or v.get("end") else None
-    need(
-        not (start and end) or end >= start,
-        "The closing date must follow the opening date.",
-    )
-    return start, end
 
 
 def majors(db, v):
@@ -66,12 +55,7 @@ def update_account(db, user, data):
     )
     if not target:
         raise PermissionError()
-    write(db, "UPDATE user SET AccountStatus=%s WHERE UserID=%s", (status, uid))
-    if status != "Active":
-        write(db, "DELETE FROM web_session WHERE UserID=%s", (uid,))
-    audit(
-        db, user["id"], "ACCOUNT_STATUS_CHANGE", True, "user/" + str(uid) + "/" + status
-    )
+    return uid, status
 
 
 def allocation(db, data):
@@ -89,28 +73,22 @@ def allocation(db, data):
 
 def change_catalog(db, user, data):
     key = data.get("key")
-    if key == "users":
-        return update_account(db, user, data)
     need(isinstance(key, str) and key in TABLES)
     table, col = TABLES[key]
     pk = ident(data["id"]) if data.get("id") else None
     old = (
-        one(db, f"SELECT * FROM {table} WHERE {col}=%s FOR UPDATE", (pk,))
+        one(
+            db,
+            f"SELECT * FROM {table} WHERE {col}=%s FOR SHARE"
+            if key == "scholarships"
+            else f"SELECT * FROM {table} WHERE {col}=%s FOR UPDATE",
+            (pk,),
+        )
         if pk
         else None
     )
     need(not pk or old, "Record unavailable.")
-    if data.get("remove"):
-        need(
-            key == "scholarships" and old and old["Status"] == "Draft",
-            "Only unused scholarship drafts can be removed.",
-        )
-        write(
-            db,
-            "DELETE FROM scholarship WHERE ScholarshipID=%s AND Status=%s",
-            (pk, "Draft"),
-        )
-        return
+    need(not data.get("remove"), "Use Inactive to keep historical records.")
     v = data["values"]
     need(isinstance(v, dict))
     name = string(v.get("name"), 150 if key == "scholarships" else 100)
@@ -144,119 +122,73 @@ def change_catalog(db, user, data):
         fields = dict(
             MajorName=name, CollegeID=cid, Status=enum(status, ["Active", "Inactive"])
         )
-    elif key in ("rounds", "periods"):
-        start, end = dates(v)
+    elif key == "periods":
+        need(
+            re.fullmatch(r"[1-9][0-9]{3}-[0-9]{4}", name)
+            and int(name[:4]) + 1 == int(name[-4:]),
+            "Use consecutive years, e.g. 2027-2028.",
+        )
+        need(not old or old["AcademicYear"] == name, "Academic year cannot change.")
+        ids = majors(db, v)
+        if pk:
+            used = rows(
+                db,
+                "SELECT DISTINCT MajorID FROM application_preference JOIN application USING(ApplicationID) WHERE AdmissionPeriodID=%s AND SubmittedAt IS NOT NULL",
+                (pk,),
+            )
+            need(
+                all(x["MajorID"] in ids for x in used),
+                "Keep majors referenced by submitted applications.",
+            )
         fields = dict(
-            OpeningDate=start,
-            ClosingDate=end,
+            AcademicYear=name,
+            OpeningDate=name[:4] + "-03-15",
+            ClosingDate=name[:4] + "-08-15",
             Status=enum(status, ["Planned", "Open", "Closed"]),
         )
-        if key == "rounds":
-            period = ident(data["period"])
-            need(
-                not old or old["AdmissionPeriodID"] == period,
-                "Round belongs to another period.",
-            )
-            need(
-                one(
-                    db,
-                    "SELECT AdmissionPeriodID FROM admission_period WHERE AdmissionPeriodID=%s AND OpeningDate<=%s AND ClosingDate>=%s FOR SHARE",
-                    (period, start, end),
-                ),
-                "Keep dates within the period.",
-            )
-            fields.update(RoundName=name, AdmissionPeriodID=period)
-        else:
-            need(
-                re.fullmatch(r"[0-9]{4}-[0-9]{4}", name)
-                and int(name[5:]) == int(name[:4]) + 1,
-                "Use an academic year such as 2027-2028.",
-            )
-            ids = majors(db, v)
-            need(ids, "Select at least one major.")
-            if pk:
-                need(
-                    not one(
-                        db,
-                        "SELECT RoundID FROM admission_round WHERE AdmissionPeriodID=%s AND (OpeningDate<%s OR ClosingDate>%s) LIMIT 1",
-                        (pk, start, end),
-                    ),
-                    "Adjust the existing rounds first.",
-                )
-                used = rows(
-                    db,
-                    "SELECT DISTINCT MajorID FROM application_preference JOIN application USING(ApplicationID) WHERE AdmissionPeriodID=%s AND SubmittedAt IS NOT NULL",
-                    (pk,),
-                )
-                need(
-                    all(x["MajorID"] in ids for x in used),
-                    "Submitted applications reference a removed major.",
-                )
-            fields.update(AcademicYear=name)
     else:
         ids = majors(db, v)
-        category = enum(v.get("category"), ["MeritBased", "SpecialEncouragement"])
-        enum(status, ["Active", "Draft", "Inactive", "Archived"])
+        code = string(v.get("ruleCode"), 32)
+        rates = {
+            "PresidentsExcellence": [100],
+            "ProvostsMerit": [100],
+            "DeansDistinction": [80, 90],
+            "DisciplinesHonor": [50, 60, 70],
+            "SpecialAcademic": [5],
+            "WomenInTech": [5],
+            "VinschoolVinUni": [5],
+            "VingroupFamily": [],
+        }
         try:
             rate = Decimal(str(v.get("rate")))
         except InvalidOperation:
             rate = Decimal(0)
         need(
-            rate.is_finite()
+            code in rates
+            and rate.is_finite()
             and 0 < rate <= 100
             and rate == rate.quantize(Decimal(".01"))
-            and (category != "MeritBased" or rate >= 50),
-            "Use a valid discount with at most two decimals. Merit starts at 50%.",
+            and (not rates[code] or rate in rates[code]),
+            "Choose a valid rate for that rule.",
         )
-        capacity = enum(v.get("capacity"), ["Limited", "Unlimited"])
-        start, end = dates(v, True)
-        if re.match(r"^(WIT|Women in Tech|Special Academic)", name, re.I):
-            need(ids, "Select eligible majors.")
-        if pk:
-            used = one(
-                db,
-                "SELECT w.ScholarshipID FROM scholarship_award w JOIN admission_offer o USING(OfferID) WHERE w.ScholarshipID=%s AND o.OfferStatus=%s LIMIT 1",
-                (pk, "Approved"),
-            )
-            need(not used, "An unissued approval depends on these terms.")
-            if old["CapacityMode"] != capacity:
-                need(
-                    not one(
-                        db,
-                        "SELECT SlotAllocationID FROM scholarship_slot WHERE ScholarshipID=%s LIMIT 1",
-                        (pk,),
-                    ),
-                    "Existing allocations depend on this capacity type.",
-                )
-            if old["ScholarshipName"] != name:
-                need(
-                    not one(
-                        db,
-                        "SELECT ScholarshipAwardID FROM scholarship_award WHERE ScholarshipID=%s LIMIT 1",
-                        (pk,),
-                    ),
-                    "Create a new named tier to preserve issued offers.",
-                )
-        fields = dict(
-            ScholarshipName=name,
-            Category=category,
-            DiscountPercent=rate,
-            EligibilityCriteria=string(v.get("criteria"), 8000),
-            EligibilityScope="SelectedMajors" if ids else "AllMajors",
-            StartsOn=start,
-            EndsOn=end,
-            CapacityMode=capacity,
-            Archived=int(status == "Archived"),
-            Status="Inactive" if status == "Archived" else status,
+        need(
+            ids or code not in ("WomenInTech", "SpecialAcademic"),
+            "Select eligible majors for this rule.",
         )
+        args = (
+            user["id"],
+            pk,
+            name,
+            code,
+            rate,
+            "SelectedMajors" if ids else "AllMajors",
+            string(v.get("criteria"), 8000),
+            enum(v.get("capacity"), ["Limited", "Unlimited"]),
+            enum(status, ["Draft", "Active", "Inactive"]),
+            json.dumps(ids),
+        )
+        db.commit()
+        return call(db, "CALL sp_save_scholarship(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)", args)
     new_id = save_record(db, table, col, pk, fields)
     if key == "periods":
         replace_links(db, "admission_period_major", col, new_id, ids)
-        if not pk:
-            write(
-                db,
-                "INSERT INTO admission_round(AdmissionPeriodID,RoundName,OpeningDate,ClosingDate,Status) VALUES(%s,'Main round',%s,%s,%s)",
-                (new_id, start, end, status),
-            )
-    if key == "scholarships":
-        replace_links(db, "scholarship_major", col, new_id, ids)

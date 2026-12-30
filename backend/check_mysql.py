@@ -1,7 +1,7 @@
 """Run safe checks on the new local database. No real login, application or enrollment is created."""
 
 import sys
-from backend.db import settings, session_db, one, rows, call
+from backend.db import settings, session_db, one, rows
 from backend import queries
 from backend.auth import USER
 from backend.run import create_app
@@ -51,7 +51,7 @@ def check(config):
             len(summary["slots"]),
             "allocations.",
         )
-    with session_db(config, "expiry") as db:
+    with session_db(config, "worker") as db:
         if not any(
             "sp_expire_offers" in str(x).lower() for x in rows(db, "SHOW GRANTS")
         ):

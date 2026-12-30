@@ -1,6 +1,10 @@
 """One-time installation into a NEW, randomly named local schema. No existing objects are dropped."""
 
-import getpass, json, os, secrets, sys
+import getpass
+import json
+import os
+import secrets
+import sys
 
 from argon2 import PasswordHasher
 from backend.db import CONFIG, ROOT
@@ -17,9 +21,9 @@ SQL_FILES = (
     "07_security.sql",
     "08_portal.sql",
 )
-ROLES = ("auth", "applicant", "admin", "reporting", "expiry")
-SHARED = """college major admission_period admission_period_major admission_round
-applicant application application_status_history application_preference high_school
+ROLES = ("auth", "applicant", "admin", "reporting", "worker")
+SHARED = """college major admission_period admission_period_major
+application application_status_history application_preference high_school
 web_case guardian guardian_version academic_record award_and_honor
 extracurricular_activity standardized_test_result applicant_reference supporting_document
 activity_document award_document test_result_document academic_document interview web_offers"""
@@ -51,7 +55,6 @@ def statements(text):
 
 def scripts(database, prefix):
     owner = f"DEFINER='{prefix}owner'@'localhost'"
-    # MySQL resolves the extra web_reviewer table when the procedure runs, after 08.
     for filename in SQL_FILES:
         path = (ROOT / "backend" if filename == "08_portal.sql" else SQL) / filename
         for q in statements(path.read_text(encoding="utf8")):
@@ -75,14 +78,6 @@ def scripts(database, prefix):
                 q = q.replace("CREATE ", f"CREATE {owner} ", 1)
             if q.startswith("CREATE SQL SECURITY DEFINER VIEW"):
                 q = q.replace("CREATE ", f"CREATE {owner} ", 1)
-            if "PROCEDURE sp_submit_application(" in q:
-                marker = "ORDER BY (SELECT COUNT(*) FROM application"
-                assert q.count(marker) == 1
-                q = q.replace(
-                    marker,
-                    "AND EXISTS (SELECT 1 FROM web_reviewer desk WHERE desk.UserID=d.UserID)\n    "
-                    + marker,
-                )
             yield path.name, q
 
 
@@ -93,9 +88,10 @@ def grants(database, prefix):
 
     for role in ["admin", "applicant"]:
         yield from grant(role, "SELECT", SHARED)
+        yield from grant(role, "SELECT (UserID,ApplicantID)", "applicant")
         yield from grant(
             role,
-            "SELECT (ApplicationID,SubmittedName,SubmittedEmail,PreferredName,Gender,PhoneNumber,CurrentAddress,PermanentAddress,Ethnicity,Religion,PersonalEssay)",
+            "SELECT (ApplicationID,SubmittedName,SubmittedEmail,PreferredName,Gender,PhoneNumber,CurrentCountry,CurrentProvinceOrCity,CurrentWardOrCommune,CurrentStreetAddress,PermanentCountry,PermanentProvinceOrCity,PermanentWardOrCommune,PermanentStreetAddress,Ethnicity,Religion,PersonalEssay)",
             "profile_version",
         )
         yield from grant(
@@ -109,35 +105,29 @@ def grants(database, prefix):
     yield from grant("applicant", "INSERT, UPDATE", "web_case")
     yield from grant(
         "applicant",
-        "UPDATE (SubmittedName,SubmittedEmail,PreferredName,Gender,PhoneNumber,CurrentAddress,PermanentAddress,Ethnicity,Religion,PersonalEssay)",
+        "UPDATE (SubmittedName,SubmittedEmail,PreferredName,Gender,PhoneNumber,CurrentCountry,CurrentProvinceOrCity,CurrentWardOrCommune,CurrentStreetAddress,PermanentCountry,PermanentProvinceOrCity,PermanentWardOrCommune,PermanentStreetAddress,Ethnicity,Religion,PersonalEssay)",
         "profile_version",
     )
     yield from grant(
         "admin",
         "SELECT",
-        "scholarship scholarship_major scholarship_slot security_event_log admission_offer scholarship_award web_file",
+        "scholarship scholarship_major scholarship_slot admission_offer scholarship_award web_file administrator",
     )
-    yield from grant(
-        "admin", "INSERT, UPDATE", "college major admission_period admission_round"
-    )
-    yield from grant(
-        "admin", "INSERT, DELETE", "admission_period_major scholarship_major"
-    )
-    yield from grant("admin", "INSERT, UPDATE, DELETE", "scholarship")
-    yield from grant("admin", "UPDATE (AccountStatus)", "user")
-    yield from grant("admin", "DELETE, SELECT (UserID)", "web_session")
+    yield from grant("admin", "INSERT, UPDATE", "college major admission_period")
+    yield from grant("admin", "INSERT, DELETE", "admission_period_major")
     yield from grant(
         "auth", "SELECT, INSERT, UPDATE, DELETE", "web_session web_attempt"
     )
-    yield from grant("auth", "SELECT, INSERT, UPDATE", "password_reset_token")
-    yield from grant("auth", "SELECT, UPDATE (PasswordHash)", "user")
+    yield from grant(
+        "auth", "SELECT (UserID,FullName,Email,Role,AccountStatus)", "user"
+    )
     yield from grant(
         "reporting", "SELECT", "web_submissions web_offer_totals web_discounts"
     )
     for role, funcs in [
         ("auth", "sec_register sec_log_event"),
         ("applicant", "web_lock_draft"),
-        ("expiry", "sp_expire_offers"),
+        ("worker", "sp_expire_offers"),
     ]:
         for f in funcs.split():
             yield f"GRANT EXECUTE ON PROCEDURE {database}.{f} TO '{prefix}{role}'@'localhost'"
@@ -153,6 +143,8 @@ def create_config(server):
         secret=secrets.token_hex(48),
         aes=secrets.token_hex(32),
         mac=secrets.token_hex(32),
+        lookup=secrets.token_hex(32),
+        version=3,
     )
 
 
@@ -186,13 +178,20 @@ def install(cnx, config, admin_password, *, remote=False):
         tls = " REQUIRE SSL" if remote else ""
         for role, pw in config["passwords"].items():
             cur.execute(
-                f"CREATE USER '{prefix}{role}'@'{runtime_host}' IDENTIFIED BY %s{tls}", (pw,)
+                f"CREATE USER '{prefix}{role}'@'{runtime_host}' IDENTIFIED BY %s{tls}",
+                (pw,),
             )
         current = None
         for file, q in scripts(database, prefix):
             if file != current:
                 current = file
                 print("Loading", file, flush=True)
+                if file == "02_seed_data.sql":
+                    cur.execute(
+                        "SET @sl_identity_aes_key=UNHEX(%s), "
+                        "@sl_identity_mac_key=UNHEX(%s), @sl_identity_lookup_key=UNHEX(%s)",
+                        (config["aes"], config["mac"], config["lookup"]),
+                    )
             try:
                 cur.execute(runtime_grant(q, prefix, remote))
             except Exception as exc:
@@ -206,7 +205,7 @@ def install(cnx, config, admin_password, *, remote=False):
                     1442,
                     1052,
                 ):
-                    print(str(exc)[:280])
+                    print("Check the matching SQL version and deployment privileges.")
                 raise
             if cur.with_rows:
                 cur.fetchall()
@@ -231,10 +230,14 @@ def main():
     import mysql.connector
 
     if CONFIG.exists():
-        raise SystemExit("Local configuration already exists. Use bash backend/start.command.")
+        raise SystemExit(
+            "Local configuration already exists. Use bash backend/start.command."
+        )
     missing = [name for name in SQL_FILES[:-1] if not (SQL / name).is_file()]
     if missing:
-        raise SystemExit("Use the full team repository. Missing from database/ " + ", ".join(missing))
+        raise SystemExit(
+            "Use the full team repository. Missing from database/ " + ", ".join(missing)
+        )
     if not sys.stdin.isatty():
         raise SystemExit("Run setup from your own Terminal.")
     server = {
@@ -247,6 +250,11 @@ def main():
         "This creates a separate MySQL database, 1,500 synthetic cases and isolated local users."
     )
     print("Existing databases and accounts are left unchanged.")
+    # Check all expected SQL files and delimiters before any server changes.
+    if "IdentityNumberLookupHMAC" not in (SQL / "01_schema.sql").read_text():
+        raise SystemExit("This web package requires ScholarLink phase 3 SQL (f2fd8ee).")
+    for _ in scripts("preflight", "pre_"):
+        pass
     root = getpass.getpass("Local MySQL deployment password (root): ")
     pw = getpass.getpass(
         "Choose a DIFFERENT web password for admin@scholarlink.test (12+ characters): "

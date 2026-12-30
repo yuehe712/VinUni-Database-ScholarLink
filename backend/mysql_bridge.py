@@ -38,7 +38,7 @@ def load_reports(cnx):
         cnx,
         """
         SELECT AdmissionPeriodID, AcademicYear, CollegeID, CollegeName, MajorID, MajorName,
-               IssueDate, TotalIssuedOffers, AcceptedOffers
+               IssueDate, MeritScholarshipID, MeritScholarshipName, TotalIssuedOffers, AcceptedOffers, DeclinedOffers, ExpiredOffers, PendingOffers
         FROM rpt_acceptance_rate
     """,
     )
@@ -64,7 +64,7 @@ def load_reports(cnx):
     slots = []
     for row in submissions + offers + discounts + limits:
         p, c, m = row["AdmissionPeriodID"], row["CollegeID"], row.get("MajorID")
-        periods[p] = dict(id=p, name=row["AcademicYear"], rounds=[])
+        periods[p] = dict(id=p, name=row["AcademicYear"])
         if c:
             label = row["CollegeName"]
             code = "".join(
@@ -106,7 +106,7 @@ def load_reports(cnx):
                             date=_date(row["SubmissionDate"]),
                             status=status,
                             n=n,
-                            majorRunningTotal=int(row["MajorRunningTotal"])
+                            majorRunningTotal=int(row["MajorRunningTotal"]),
                         )
                     )
         elif "IssueDate" in row:
@@ -114,8 +114,12 @@ def load_reports(cnx):
                 dict(
                     **common,
                     date=_date(row["IssueDate"]),
+                    tier=sid or 0,
                     n=int(row["TotalIssuedOffers"]),
-                    accepted=int(row["AcceptedOffers"])
+                    accepted=int(row["AcceptedOffers"]),
+                    declined=int(row["DeclinedOffers"]),
+                    expired=int(row["ExpiredOffers"]),
+                    pending=int(row["PendingOffers"]),
                 )
             )
         elif "ApprovalDate" in row:
@@ -123,9 +127,9 @@ def load_reports(cnx):
                 dict(
                     **common,
                     date=_date(row["ApprovalDate"]),
-                    ids=[sid] if sid else [],
+                    tier=sid or 0,
                     rate=float(row["ApprovedDiscountPercent"]),
-                    n=int(row["OfferCount"])
+                    n=int(row["OfferCount"]),
                 )
             )
         else:
@@ -178,6 +182,7 @@ def execute_workflow(cnx, user, action, data, *, preference_id=None, slot_key=No
         "result",
         "approve",
         "issue",
+        "reassign",
         "apply",
         "capacity",
     }
@@ -192,17 +197,20 @@ def execute_workflow(cnx, user, action, data, *, preference_id=None, slot_key=No
         if slot_key is None or type(data["max"]) is not int or data["max"] < 0:
             raise ValueError("Missing allocation or invalid maximum")
         college, scholarship, period = map(_id, slot_key)
-        procedure, args = "sp_set_slot_capacity", [
-            college,
-            scholarship,
-            period,
-            data["max"],
-        ]
+        procedure, args = (
+            "sp_set_slot_capacity",
+            [
+                college,
+                scholarship,
+                period,
+                data["max"],
+            ],
+        )
     elif action in {"issue", "apply", "respond"}:
         args = [_id(data["offer"])]
         if action == "issue":
             procedure = "sp_issue_offer"
-            args.append(_when(data["deadline"]))
+
         elif action == "apply":
             procedure = "sp_apply_discount"
         else:
@@ -210,7 +218,10 @@ def execute_workflow(cnx, user, action, data, *, preference_id=None, slot_key=No
             args.append(data["response"])
     else:
         args = [_id(data["id"])]
-        if action == "verify":
+        if action == "reassign":
+            procedure = "sp_reassign_application"
+            args.append(_id(data["newAdmin"]))
+        elif action == "verify":
             procedure = (
                 "sp_verify_reference"
                 if data["type"] == "Reference"

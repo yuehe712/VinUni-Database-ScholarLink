@@ -13,9 +13,15 @@ python_bin=backend/.venv/bin/python
 if ! "$python_bin" -c 'import flask, argon2, mysql.connector, waitress' 2>/dev/null; then
   "$python_bin" -m pip install --disable-pip-version-check -r backend/requirements.txt
 fi
-if [ ! -f "${SCHOLARLINK_CONFIG:-backend/.private/settings.json}" ]; then
+if [ ! -f "${SCHOLARLINK_CONFIG:-backend/.private/phase3.json}" ]; then
   "$python_bin" -m backend.setup_db
 fi
 "$python_bin" -m backend.check_mysql
-echo "ScholarLink is starting at http://127.0.0.1:5080/  (Ctrl+C to stop)"
-exec "$python_bin" -m waitress --listen=127.0.0.1:5080 --threads=4 --max-request-body-size=6291456 --call backend.run:create_app
+port="${SCHOLARLINK_PORT:-5080}"
+if ! [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] || (( port > 65535 )); then
+  echo "Invalid SCHOLARLINK_PORT" >&2
+  exit 1
+fi
+export SCHOLARLINK_ORIGIN="${SCHOLARLINK_ORIGIN:-http://127.0.0.1:$port}"
+echo "ScholarLink is starting at http://127.0.0.1:$port/  (Ctrl+C to stop)"
+exec "$python_bin" -m backend.serve "$port"

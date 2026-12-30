@@ -10,9 +10,10 @@ PUBLIC = {
     p.name
     for p in (ROOT / "static").iterdir()
     if (p.suffix in {".js", ".css"} and p.name != "demo.js")
-    or p.name in {"vinuni-campus.webp", "montserrat-latin.woff2", "montserrat-vietnamese.woff2"}
+    or p.name
+    in {"vinuni-campus.webp", "montserrat-latin.woff2", "montserrat-vietnamese.woff2"}
 }
-APPLICANT = {"create", "save", "submit", "withdraw", "respond"}
+APPLICANT = {"create", "copy", "save", "submit", "withdraw", "respond"}
 ADMIN = {
     "start",
     "verify",
@@ -21,13 +22,14 @@ ADMIN = {
     "result",
     "approve",
     "issue",
+    "reassign",
     "apply",
     "entity",
 }
 
 
 def portal(service, *, reports_only=False, upload_mb=5):
-    """Bind the provided backend service. """
+    """Bind the provided backend service."""
     bp = Blueprint("scholarlink", __name__)
     mode = "reports" if reports_only else "api"
     index = (ROOT / "index.html").read_text(encoding="utf-8")
@@ -136,7 +138,9 @@ def portal(service, *, reports_only=False, upload_mb=5):
             roles = (
                 {"Applicant"}
                 if action in APPLICANT
-                else {"Administrator"} if action in ADMIN else set()
+                else {"Administrator"}
+                if action in ADMIN
+                else set()
             )
             user = require_user(roles)
             data = request.get_json()

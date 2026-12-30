@@ -5,18 +5,19 @@ function datasets(allIntakes=false){
  const r=db.reports;
  if(r)return allIntakes?r:Object.fromEntries(Object.entries(r).map(([k,rows])=>[k,rows.filter(x=>+x.period===period)]));
  const all=allIntakes?db.apps.filter(a=>a.submitted&&a.status!=='Draft'):cohort(), issued=all.filter(a=>a.offer?.issued), approved=all.filter(a=>a.offer);
- const key=(a,m)=>({period:a.period,round:a.round,major:m,college:major(m).college,n:1});
+ const key=(a,m)=>({period:a.period,major:m,college:major(m).college,n:1});
  return {
   submissions:all.map(a=>({...key(a,a.prefs[0]),date:a.submitted,status:a.status})),
   offers:issued.map(a=>({...key(a,a.offer.major),date:a.offer.issued,accepted:+(a.offer.status==='Accepted'),status:a.offer.status})),
-  awards:approved.map(a=>({...key(a,a.offer.major),date:a.offer.approved,rate:a.offer.rate,ids:a.offer.components.map(x=>x.id),status:a.offer.status}))
+  awards:approved.map(a=>({...key(a,a.offer.major),date:a.offer.approved,rate:a.offer.rate,tier:a.offer.components.find(x=>x.category==="MeritBased")?.id||0,status:a.offer.status}))
  };
 }
-const matchesReport=x=>(!filters.major||x.major==filters.major)&&(!filters.college||x.college==filters.college)&&(!filters.round||x.round==filters.round);
+const matchesReport=x=>(!filters.major||x.major==filters.major)&&(!filters.college||x.college==filters.college)
+ &&(!filters.from||x.date.slice(0,10)>=filters.from)&&(!filters.to||x.date.slice(0,10)<=filters.to);
+const matchesTier=x=>matchesReport(x)&&(!filters.tier||Number(x.tier||0)===Number(filters.tier));
 function getReport(){
- const pick=matchesReport;
- const r=datasets(),submissions=r.submissions.filter(pick),offers=r.offers.filter(pick),awards=r.awards.filter(x=>pick(x)&&(!filters.scholarship||x.ids.includes(+filters.scholarship)));
- const slots=db.slots.filter(x=>x.period===period&&(!filters.college||x.college==filters.college)&&(!filters.scholarship||x.scholarship==filters.scholarship)).map(slotStats);
+ const r=datasets(),submissions=r.submissions.filter(matchesReport),offers=r.offers.filter(matchesTier),awards=r.awards.filter(matchesTier);
+ const slots=db.slots.filter(x=>x.period===period&&(!filters.college||x.college==filters.college)).map(slotStats);
  return {submissions,offers,awards,slots};
 }
 const total=rows=>sum(rows,x=>x.n);
@@ -25,8 +26,8 @@ function series(r,g){
  const map=new Map();
  for(const k of ['submissions','offers','awards'])for(const x of r[k]){
    const date=bucket(x.date,g);
-   if(!map.has(date))map.set(date,{date,submissions:0,offers:0,accepted:0,awards:0});
-   const t=map.get(date);t[k]+=x.n;if(k==='offers')t.accepted+=x.accepted;
+   if(!map.has(date))map.set(date,{date,submissions:0,offers:0,accepted:0,declined:0,expired:0,pending:0,awards:0});
+   const t=map.get(date);t[k]+=x.n;if(k==='offers')for(const key of ['accepted','declined','expired','pending'])t[key]+=Number(x[key]||0);
  }
  const ordered=Array.from(map.values()).sort((a,b)=>a.date.localeCompare(b.date));
  let running=0;return ordered.map(x=>({...x,running:running+=x.submissions}));
@@ -109,10 +110,9 @@ function monthlyWindow(r,selected=filters.trendMonth){
  return {data,min,max,end,latest};
 }
 function annualWindow(r){
- // A selected round belongs to one intake, even if another intake reuses its name.
- const all=!filters.round && filters.yearScope!=='current';
+ const all=filters.yearScope==='all';
  const source=all?datasets(true):r;
- const entries={submissions:source.submissions.filter(matchesReport),offers:source.offers.filter(matchesReport),awards:[]};
+ const entries={submissions:source.submissions.filter(matchesReport),offers:source.offers.filter(matchesTier),awards:[]};
  const years=series(entries,'Annual');
  if(!years.length)return null;
  const min=years[0].date,max=years.at(-1).date;
@@ -130,7 +130,7 @@ function trendWindow(r){
  return group==='Daily'?dailyWindow(r):group==='Monthly'?monthlyWindow(r):annualWindow(r);
 }
 function yearScope(){
- return filters.round?'':selectBox('yearScope',[['all','All intakes'],['current',current().name]],filters.yearScope||'all','Annual chart scope','data-filter');
+ return selectBox('yearScope',[['all','All intakes'],['current',current().name]],filters.yearScope||'current','Annual chart scope','data-filter');
 }
 function trendControls(w){
  const daily=group==='Daily',yearly=group==='Annual';
@@ -169,7 +169,7 @@ function annualPlot(data){
 }
 function trends(r){
  const daily=group==='Daily',yearly=group==='Annual',w=trendWindow(r);
- if(!w)return block('Application trends',(yearly&&!filters.round?'<div class="trend-controls">'+yearScope()+'</div>':'')+empty('No activity for this selection.'),granularity(),'trend');
+ if(!w)return block('Application trends',(yearly?'<div class="trend-controls">'+yearScope()+'</div>':'')+empty('No activity for this selection.'),granularity(),'trend');
  const data=w.data;
  const label=yearly?'Calendar years':new Intl.DateTimeFormat('en-US',{month:'short',...(daily?{day:'numeric'}:{}),year:'numeric',timeZone:'UTC'}).formatRange(new Date(data[0].date),new Date(w.end));
  const controls=trendControls(w)+`<div class="legendrow">${dot(shades[0],'Applications')}${dot(shades[2],'Offers issued')}<span class="day-range" aria-live="polite">${label}</span></div>`;
@@ -201,25 +201,40 @@ function analyticsNav(){
 function overview(){
  const r=getReport(),recent=cohort().sort((a,b)=>b.submitted.localeCompare(a.submitted)).slice(0,5);
  const queue=button('Review queue ('+fmt(reviewCases().length)+')','go:review','inbox','btn primary');
- return heading('Admissions overview','',periodPicker()+queue+button('Export report','export','export'))+analyticsNav()+kpis(r)+`<div class="charts">${trends(r)}${distribution(r)}</div>`+
- block('Recent applications',table(['Applicant','Application ID','First-choice major','Submitted','Status',''],recent.map(a=>appRow(a))),'<button data-act="go:applications" class="textbtn">View all '+icon('arrow',15)+'</button>','recent');
+ return heading('Admissions overview','Totals cover this intake across all reviewers. Your queue lists assigned cases.',periodPicker()+queue+button('Export report','export','export'))+analyticsNav()+kpis(r)+`<div class="charts">${trends(r)}${distribution(r)}</div>`+
+ block('Recent assigned applications',table(['Applicant','Application ID','First-choice major','Submitted','Status',''],recent.map(a=>appRow(a))),'<button data-act="go:applications" class="textbtn">View all '+icon('arrow',15)+'</button>','recent');
 }
+function firstChoices(r){
+ const counts=new Map();
+ for(const x of r.submissions)counts.set(x.major,(counts.get(x.major)||0)+x.n);
+ const sorted=[...counts].map(([id,n])=>[major(id)?.name||'Unknown',n]).sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0]));
+ let rank=0;
+ return sorted.map(([name,n],i)=>{if(i===0||sorted[i-1][1]!==n)rank=i+1;return [rank,name,n]});
+}
+const activityColumns=['Applications','Cumulative','Issued','Accepted','Declined','Expired','Pending','Acceptance rate'];
+const activityLine=x=>[x.date,x.submissions,x.running,x.offers,x.accepted,x.declined,x.expired,x.pending,pct(x.accepted,x.offers)];
+const tierOptions=()=>[['0','No merit award'],...choices(db.scholarships.filter(s=>s.category==='MeritBased'||db.meritOnly))];
 function reports(){
  const r=getReport(),rows=series(r,group);
  const awards=Array.from(new Set(r.awards.map(x=>x.rate))).sort((a,b)=>a-b).map(v=>[v+'%',total(r.awards.filter(x=>x.rate===v))]);
  const bars=awards.map(([v,n])=>`<div class="bar"><b>${v}</b><progress value="${n}" max="${Math.max(...awards.map(x=>x[1]),1)}"></progress><span>${fmt(n)}</span></div>`).join('');
  return heading('Analytics & reports','',periodPicker()+button('Export CSV','export','export','btn primary'))+analyticsNav()+
- `<div class="toolbar">${filterBox('college','All colleges',db.colleges.map(c=>[c.id,c.code]))}${filterBox('major','All majors',choices(db.majors))}${current().rounds?.length?filterBox('round','All rounds',choices(current().rounds)):''}${button('Reset','clear','','textbtn')}</div>
- <p class="hint">Applications use the first choice and submission date. Offers use the selected major and issue date. Acceptance includes all issued offers in the denominator.</p>
+ `<div class="toolbar report-filters">${filterBox('college','All colleges',db.colleges.map(c=>[c.id,c.code]))}${filterBox('major','All majors',choices(db.majors))}${filterBox('tier','All merit tiers',tierOptions())}
+ ${input('from','From',filters.from||'','date','data-filter')}${input('to','Through',filters.to||'','date','data-filter')}${button('Reset','clear','','textbtn')}</div>
+ <p class="hint">Dates are inclusive. Applications use first choice and submission date. Offers use admitted major and issue date. Scholarships use approval date. Merit tier filters only offers and scholarships. Acceptance uses all issued offers.</p>
  <div class="charts">${trends(r)}${distribution(r)}</div>`+
- block(group+' activity · '+current().name,table(['Date','Applications','Cumulative','Offers issued','Accepted','Acceptance rate'],rows.map(x=>tr([x.date,x.submissions,x.running,x.offers,x.accepted,pct(x.accepted,x.offers)]))),granularity().replace('id="granularity"','id="granularity2"'))+
- block(db.meritOnly?'Approved scholarships by merit tier':'Approved scholarships','<div class="pad">'+(bars||empty())+'</div>',filterBox('scholarship',db.meritOnly?'All merit tiers':'All scholarships',choices(db.scholarships)))+
- block('Annual slot utilization','<p class="pad">Capacity is shared across rounds and majors. College and scholarship filters apply here.</p>'+table(['College','Scholarship','Max','Reserved','Consumed','Available','Committed'],r.slots.map(x=>tr([esc(college(x.college).code),esc(scholarship(x.scholarship).name),x.max,x.reserved,x.used,x.available,pct(x.reserved+x.used,x.max)]))));
+ block(group+' activity · '+current().name,table(['Date',...activityColumns],rows.map(x=>tr(activityLine(x)))),granularity().replace('id="granularity"','id="granularity2"'))+
+ block('First-choice demand',table(['Rank','Major','Applications'],firstChoices(r).map(([i,m,n])=>tr([i,esc(m),n]))))+
+ block('Approved scholarship rates','<div class="pad">'+(bars||empty())+'</div>')+
+ block('Annual slot utilization','<p class="pad">Current commitments for the selected intake and college. Date, major and merit filters do not apply.</p>'+table(['College','Scholarship','Max','Reserved','Consumed','Available','Committed'],r.slots.map(x=>tr([esc(college(x.college).code),esc(scholarship(x.scholarship).name),x.max,x.reserved,x.used,x.available,pct(x.reserved+x.used,x.max)]))));
 }
 function csvRows(){
  const r=getReport(),rows=series(r,group);
- return [['Academic year',current().name],['College',college(filters.college)?.name||'All'],['Major',major(filters.major)?.name||'All'],['Round',byId(current().rounds,filters.round)?.name||'All'],['Scholarship (approved offers and slots)',scholarship(filters.scholarship)?.name||'All'],[],
- [group,'Applications','Cumulative','Offers issued','Accepted','Acceptance rate'],...rows.map(x=>[x.date,x.submissions,x.running,x.offers,x.accepted,pct(x.accepted,x.offers)]),[],['Current status','Count'],...statuses.map(k=>[titleOf(k),total(r.submissions.filter(x=>x.status===k))]),[],['Scholarship %','Approved offers'],...Array.from(new Set(r.awards.map(x=>x.rate))).map(v=>[v,total(r.awards.filter(x=>x.rate===v))]),[],['College','Scholarship','Max','Reserved','Consumed','Available'],...r.slots.map(x=>[college(x.college).code,scholarship(x.scholarship).name,x.max,x.reserved,x.used,x.available])];
+ return [['Academic year',current().name],['College',college(filters.college)?.name||'All'],['Major',major(filters.major)?.name||'All'],
+ ['From',filters.from||'Any'],['Through',filters.to||'Any'],['Merit tier (offers and scholarships)',tierOptions().find(([id])=>id==filters.tier)?.[1]||'All'],[],
+ [group,...activityColumns],...rows.map(x=>activityLine(x).map(v=>v==='—'?'':v)),[],['Current status','Count'],...statuses.map(k=>[titleOf(k),total(r.submissions.filter(x=>x.status===k))]),
+ [],['Rank','First choice','Applications'],...firstChoices(r),[],['Scholarship %','Approved offers'],...Array.from(new Set(r.awards.map(x=>x.rate))).sort((a,b)=>a-b).map(v=>[v,total(r.awards.filter(x=>x.rate===v))]),
+ [],['College','Scholarship','Max','Reserved','Consumed','Available','Committed'],...r.slots.map(x=>[college(x.college).code,scholarship(x.scholarship).name,x.max,x.reserved,x.used,x.available,x.max?pct(x.reserved+x.used,x.max):''])];
 }
 function download(blob,name){
  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);

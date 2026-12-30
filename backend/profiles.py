@@ -1,6 +1,8 @@
 """Editable snapshots are partial JSON drafts. Submission materializes normalized records."""
 
-import json, re, secrets
+import json
+import re
+import secrets
 from decimal import Decimal
 from .db import call, one, rows, write, enum, need, string, ident, check_date
 from .auth import email_address
@@ -11,8 +13,14 @@ PERSONAL = dict(
     email=255,
     preferred=60,
     phone=20,
-    address=255,
-    permanent=255,
+    currentCountry=60,
+    currentProvinceOrCity=100,
+    currentWardOrCommune=100,
+    currentStreetAddress=255,
+    permanentCountry=60,
+    permanentProvinceOrCity=100,
+    permanentWardOrCommune=100,
+    permanentStreetAddress=255,
     ethnicity=50,
     religion=50,
     gender=16,
@@ -94,13 +102,20 @@ def clean_draft(data, files):
         )
         used.add(key)
         kind = enum(doc.get("type"), TYPES)
-        link = doc.get("link") if kind in LINKS else None
+        indexes = []
         if kind in LINKS:
+            indexes = doc.get("links", [doc.get("link")])
             need(
-                type(link) is int and 0 <= link < len(profile[LINKS[kind]]),
-                "Select the matching record.",
+                isinstance(indexes, list)
+                and indexes
+                and all(
+                    type(i) is int and 0 <= i < len(profile[LINKS[kind]])
+                    for i in indexes
+                )
+                and len(indexes) == len(set(indexes)),
+                "Select matching records.",
             )
-        profile["docs"].append(dict(type=kind, key=key, name=files[key], link=link))
+        profile["docs"].append(dict(type=kind, key=key, name=files[key], links=indexes))
     prefs = data.get("prefs", [])
     need(
         isinstance(prefs, list)
@@ -121,7 +136,7 @@ def complete(value):
 
     required(
         p,
-        "name email phone gender address permanent ethnicity school city country curriculum essay",
+        "name email phone gender currentCountry currentProvinceOrCity currentWardOrCommune currentStreetAddress permanentCountry permanentProvinceOrCity permanentWardOrCommune permanentStreetAddress ethnicity school city country curriculum",
     )
     enum(p["gender"], ["Female", "Male", "Other", "Undisclosed"])
     email_address(p["email"])
@@ -164,17 +179,19 @@ def complete(value):
     for x in p["tests"]:
         required(x, "name score date")
         d = check_date(x["date"])
-        need(not x["expiry"] or check_date(x["expiry"]) > d, "Invalid test expiry.")
-    need(
-        {"CV", "IdentityDocument", "Transcript"} <= {x["type"] for x in p["docs"]},
-        "Attach a CV, identity document and transcript.",
-    )
-    for kind, group in LINKS.items():
-        linked = {x["link"] for x in p["docs"] if x["type"] == kind}
+        need(not x["expiry"] or check_date(x["expiry"]) >= d, "Invalid test expiry.")
+    for kind in ("CV", "IdentityDocument"):
         need(
-            linked == set(range(len(p[group]))),
-            "Missing supporting evidence for " + group + ".",
+            sum(x["type"] == kind for x in p["docs"]) == 1,
+            "Attach exactly one CV and one identity document.",
         )
+    linked = {
+        i for doc in p["docs"] if doc["type"] == "ActivityProof" for i in doc["links"]
+    }
+    need(
+        linked == set(range(len(p["activities"]))),
+        "Each activity needs supporting evidence.",
+    )
 
 
 def lock(db, uid, aid):
@@ -238,30 +255,29 @@ def save(db, config, user, data):
     aid = ident(data["id"])
     lock(db, user["id"], aid)
     value = clean_draft(data, file_map(db, aid))
+    value["profile"].update(name=user["name"], email=user["email"])
     stored = one(
         db, "SELECT Revision FROM web_case WHERE ApplicationID=%s FOR UPDATE", (aid,)
     )
     revision(data, stored["Revision"] if stored else 0)
-    rnd = data.get("round") or None
-    if rnd:
-        need(
-            one(
-                db,
-                """SELECT r.RoundID FROM application a JOIN admission_round r USING(AdmissionPeriodID)
-                  WHERE a.ApplicationID=%s AND r.RoundID=%s""",
-                (aid, ident(rnd)),
-            ),
-            "Choose a round in this period.",
-        )
     if data["profile"].get("identity"):
+        # The bundled procedure owns its transaction. Recheck ownership and revision afterwards.
+        db.commit()
         save_identity(db, config, user, aid, data["profile"]["identity"])
+        lock(db, user["id"], aid)
+        stored = one(
+            db,
+            "SELECT Revision FROM web_case WHERE ApplicationID=%s FOR UPDATE",
+            (aid,),
+        )
+        revision(data, stored["Revision"] if stored else 0)
     if not stored:
         write(db, "INSERT INTO web_case(ApplicationID) VALUES(%s)", (aid,))
     write(
         db,
-        """UPDATE web_case SET DraftData=%s, RoundID=%s,Curriculum=%s, Revision=Revision+1,Prepared=FALSE
+        """UPDATE web_case SET DraftData=%s, Curriculum=%s, Revision=Revision+1,Prepared=FALSE
        WHERE ApplicationID=%s""",
-        (json.dumps(value), rnd, value["profile"]["curriculum"], aid),
+        (json.dumps(value), value["profile"]["curriculum"], aid),
     )
 
 
@@ -271,12 +287,11 @@ def prepare(db, user, data):
     meta = one(
         db,
         """SELECT w.Revision,w.DraftData FROM web_case w
-        JOIN application a USING(ApplicationID) JOIN admission_round r ON r.RoundID=w.RoundID
-        AND r.AdmissionPeriodID=a.AdmissionPeriodID
+        JOIN application a USING(ApplicationID) JOIN admission_period r USING(AdmissionPeriodID)
         WHERE w.ApplicationID=%s AND r.Status='Open' AND CURRENT_DATE BETWEEN r.OpeningDate AND r.ClosingDate""",
         (aid,),
     )
-    need(meta and meta["DraftData"], "Save a draft in an open round first.")
+    need(meta and meta["DraftData"], "Save a draft in an open intake first.")
     revision(data, meta["Revision"])
     value = clean_draft(json.loads(meta["DraftData"]), file_map(db, aid))
     complete(value)
@@ -296,11 +311,11 @@ def prepare(db, user, data):
     write(
         db,
         """UPDATE profile_version SET SubmittedName=%s,SubmittedEmail=%s,PreferredName=%s,PhoneNumber=%s,
-      CurrentAddress=%s,PermanentAddress=%s,Ethnicity=%s,Religion=%s,Gender=%s,PersonalEssay=%s WHERE ApplicationID=%s""",
+      CurrentCountry=%s,CurrentProvinceOrCity=%s,CurrentWardOrCommune=%s,CurrentStreetAddress=%s,PermanentCountry=%s,PermanentProvinceOrCity=%s,PermanentWardOrCommune=%s,PermanentStreetAddress=%s,Ethnicity=%s,Religion=%s,Gender=%s,PersonalEssay=%s WHERE ApplicationID=%s""",
         (
             *[
                 p[k] or None
-                for k in "name email preferred phone address permanent ethnicity religion gender essay".split()
+                for k in "name email preferred phone currentCountry currentProvinceOrCity currentWardOrCommune currentStreetAddress permanentCountry permanentProvinceOrCity permanentWardOrCommune permanentStreetAddress ethnicity religion gender essay".split()
             ],
             aid,
         ),
@@ -423,8 +438,11 @@ def prepare(db, user, data):
                 "Certificate": ("award_document", "AwardID"),
                 "ActivityProof": ("activity_document", "ActivityID"),
             }[d["type"]]
-            item = links[LINKS[d["type"]]][d["link"]]
-            write(
-                db, f"INSERT INTO {table}({col},DocumentID) VALUES(%s,%s)", (item, did)
-            )
+            for idx in d["links"]:
+                item = links[LINKS[d["type"]]][idx]
+                write(
+                    db,
+                    f"INSERT INTO {table}({col},DocumentID) VALUES(%s,%s)",
+                    (item, did),
+                )
     write(db, "UPDATE web_case SET Prepared=TRUE WHERE ApplicationID=%s", (aid,))

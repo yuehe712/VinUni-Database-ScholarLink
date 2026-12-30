@@ -1,22 +1,10 @@
 'use strict';
-// The directory is for browsing. Only db.apps contains actionable cases.
-function allApplications(){
- if(!admin()||reporting())return [];
- if(demo||!db.directory)return cohort().map(a=>({...a,reviewerId:me.id,reviewerName:me.name}));
- return db.directory.filter(a=>a.period===period&&a.submitted&&a.status!=='Draft');
-}
+function allApplications(){return cohort()}
 function reviewerLabel(a){
  if(!a.reviewerId)return 'Unassigned';
  return (a.reviewerName||'Reviewer')+(a.reviewerId===me.id?' (you)':'')+' · #'+a.reviewerId;
 }
-function reviewerFilter(list){
- const names=new Map(list.map(a=>[a.reviewerId||'none',reviewerLabel(a)]));
- const options=[...names].sort(([i,a],[j,b])=>i===me.id?-1:j===me.id?1:a.localeCompare(b));
- return filterBox('reviewer','All reviewers',options);
-}
-function directoryAction(a){
- return (a.reviewerId===me.id?'case:':'submission:')+a.id;
-}
+function directoryAction(a){return 'case:'+a.id}
 function appRow(a,kind='recent'){
  const all=kind==='applications';
  const o=a.offer, m=major(kind==='offers'?o.major:a.prefs[0]),action=all?directoryAction(a):'case:'+a.id;
@@ -27,7 +15,7 @@ function appRow(a,kind='recent'){
  }
  const queue=kind==='review',offer=kind==='offers',interview=kind==='interviews';
  const identity=`<button class="identity" data-act="${action}">${avatar(a.name,a.id)}<span><b>${esc(a.name)}</b><small>#${a.id}</small></span></button>`;
- const detail=offer?o.rate+'% scholarship · '+(o.applied?'Recorded':'Not recorded'):byId(current().rounds,a.round)?.name;
+ const detail=offer?o.rate+'% scholarship · '+(o.applied?'Recorded':'Not recorded'):'';
  const choice=majorName+(detail?`<small>${esc(detail)}</small>`:'');
  const time=offer?o.deadline:interview?a.when:a.submitted;
  const status=offer?badge(o.status):interview?badge(a.outcome||'Pending',a.outcome||'Scheduled'):badge(labelStatus(a));
@@ -43,19 +31,18 @@ function caseHeader(){
  const assigned=cohort();
  const views=[
   ['view:review','Review queue',reviewCases().length],
-  ['view:applications','All applications',allApplications().length],
+  ['view:applications','Assigned applications',allApplications().length],
   ['view:interviews','Interviews',count(assigned,a=>a.when)],
   ['view:offers','Offers',count(assigned,a=>a.offer)]
  ];
  const actions=periodPicker()+(page==='offers'&&demo?button('Process expirations','expire','clock'):'');
- const all=page==='applications'&&(demo||!!db.directory);
- return heading(all?'All applications':'Assigned applications',all?'All submitted applications in this intake. Only the assigned reviewer can take action.':'',actions)+sectionTabs('Applications',views,'view:'+page);
+ return heading('Assigned applications','',actions)+sectionTabs('Applications',views,'view:'+page);
 }
 function caseTools(status,sort,list){
- const queue=page==='review',rounds=current().rounds||[];
+ const queue=page==='review';
  const colleges=filterBox('college','All colleges',db.colleges.map(c=>[c.id,c.code]));
  const majors=filterBox('major','All majors',choices(db.majors));
- const round=rounds.length>1?filterBox('round','All rounds',choices(rounds)):'';
+
  let awards='';
  if(!queue){
   const rates=[...new Set(list.filter(a=>a.offer).map(a=>a.offer.rate))].sort((a,b)=>a-b);
@@ -66,12 +53,12 @@ function caseTools(status,sort,list){
  if(!queue)order.push(['rate','Highest scholarship']);
  const filtered=Object.keys(filters).some(k=>k!=='sort'&&filters[k])||sort!==(queue?'old':'new');
  const reset=filtered?button('Reset','clear','','textbtn'):'';
- const reviewer=page==='applications'?reviewerFilter(list):'';
- return `<div class="toolbar case-tools">${query()}${colleges}${majors}${status}${selectBox('sort',order,sort,'Sort by','data-filter')}${reviewer}${round}${awards}${reset}</div>`;
+
+ return `<div class="toolbar case-tools">${query()}${colleges}${majors}${status}${selectBox('sort',order,sort,'Sort by','data-filter')}${awards}${reset}</div>`;
 }
 function queueRows(){
  const assigned=reviewCases(),sort=filters.sort||'old';
- const matching=assigned.filter(a=>matchesCase(a,a.prefs[0])&&(!filters.round||a.round==filters.round));
+ const matching=assigned.filter(a=>matchesCase(a,a.prefs[0]));
  const results=matching.filter(a=>!filters.status||a.status===filters.status);
  results.sort((a,b)=>sort==='name'?a.name.localeCompare(b.name):
   (a.submitted.localeCompare(b.submitted)||a.id-b.id)*(sort==='old'?1:-1));
@@ -95,8 +82,8 @@ function caseList(){
  const hdr=['Applicant',offer?'Offered major & scholarship':'First-choice major',...(offer?['Deadline','Offer status']:interview?['Interview time','Outcome']:['Submitted','Status','Assigned to']),''];
  const results=list.filter(a=>{
   const m=offer?a.offer.major:a.prefs[0];
-  return matchesCase(a,m)&&(!filters.round||a.round==filters.round)&&
-   (!filters.reviewer||filters.reviewer===String(a.reviewerId||'none'))&&
+  return matchesCase(a,m)&&
+
    (!filters.status||filters.status===(offer?a.offer.status:interview?a.outcome||'Pending':a.status))&&(!filters.scholarship||a.offer?.components.some(c=>c.id==filters.scholarship))&&
    (!filters.rate||a.offer?.rate==filters.rate)&&(!filters.due||a.offer?.deadline<=now());
  });
@@ -120,7 +107,7 @@ function evidencePanel(a){
   let actions=badge(e.status);
   if(e.type!=='Reference')actions+=e.downloadable===0?'<small>Seed record · no file</small>':mini('file','document:'+e.id,'View evidence');
   if(a.status==='UnderReview'&&e.status==='Pending')actions+=button('Verify','verify:'+e.type+':'+e.id,'check','btn sm primary')+button('Reject','deny:'+e.type+':'+e.id,'','btn sm danger');
-  const info=[docTypes[e.type]||e.type,e.by,e.at?dateStr(e.at,true):'',e.reason].filter(Boolean).join(' · ');
+  const info=[docTypes[e.type]||e.type,e.related?.join(', '),e.by,e.at?dateStr(e.at,true):'',e.reason].filter(Boolean).join(' · ');
   return row(e.name,info,actions);
  }).join('')||empty('No submitted evidence.');
 }
@@ -130,7 +117,7 @@ function offerDetails(a){
  const m=major(o.major),pending=o.status==='Issued'&&o.deadline>now();
  let actions='';
  if(admin()){
-   if(o.status==='Approved'&&a.status==='Interview')actions=`<form data-form="issue" class="foot">${input('deadline','Response deadline',addDays(now(),7).slice(0,16),'datetime-local','required')}${submit('Issue offer')}</form>`;
+   if(o.status==='Approved'&&a.status==='Interview')actions=`<form data-form="issue" class="foot"><small>Applicants have 14 days from issue to respond.</small>${submit('Issue offer')}</form>`;
    if(o.status==='Accepted'&&!o.applied)actions='<div class="foot">'+button('Record scholarship','askApply','check','btn primary')+'</div>';
  }else if(pending)actions='<div class="foot">'+button('Decline','answer:Decline','','btn danger')+button('Accept offer','answer:Accept','check','btn primary')+'</div>';
  return `<div class="stack"><div class="between"><div><h2>${esc(m.name)}</h2><p>${esc(college(m.college).name)}</p></div>${badge(o.status)}</div>
@@ -153,6 +140,10 @@ function decide(a){
  default:main=badge(a.status)+'<p>This application is closed.</p>';
  }
  if(['UnderReview','Interview'].includes(a.status))extra=button('Reject application','reject','','btn danger');
+ const reviewers=(db.reviewers||[]).filter(r=>r.id!==me.id);
+ if(reviewers.length&&['Submitted','UnderReview','Interview'].includes(a.status)&&!['Pass','Fail'].includes(a.outcome)){
+  extra+=`<form data-form="reassign" class="stack"><hr>${selectField('newAdmin','Reassign to',[['','Choose a reviewer'],...reviewers.map(r=>[r.id,r.name+' · #'+r.id])],'','required')}<small>After reassignment this case will leave your queue.</small>${submit('Reassign application')}</form>`;
+ }
  return '<div class="stack">'+main+'<div>'+extra+'</div></div>';
 }
 function awardForm(a,id=a.prefs[0]){
@@ -160,7 +151,7 @@ function awardForm(a,id=a.prefs[0]){
  return `<form data-form="approve" class="stack">
  ${selectField('major','Admitted preference',a.prefs.map((m,i)=>[m,(i+1)+'. '+major(m).name]),id,'id="admitMajor"')}
  <label>Merit award<select name="merit" id="merit"><option value="0">Default tuition subsidy · 35%</option>${merits.map(s=>{const why=qualification(s,a,id);return `<option value="${s.id}" ${why?'disabled':''}>${esc(s.name)} · ${s.rate}%${why?' — '+esc(why):''}</option>`}).join('')}</select></label>
- <div><h3>Recommended encouragement scholarships</h3><p class="hint">Confirm the supporting evidence before including a component.</p>
+ <div><h3>Recommended encouragement scholarships</h3><p class="hint">Check the evidence, including graduation for Vinschool, before confirming eligibility.</p>
  ${list.filter(s=>s.category==='SpecialEncouragement').map(s=>{const why=qualification(s,a,id);return `<label class="item inline"><input type="checkbox" name="awards" value="${s.id}" ${why?'disabled':''}><span>${esc(s.name)} · +${s.rate}%<br><small>${esc(why||s.criteria)}</small></span></label>`}).join('')}</div>
  <div class="callout between"><b>Approved scholarship</b><h2 id="total">35%</h2></div>
  <label class="inline"><input type="checkbox" name="confirmed" required>I confirm the selected major, eligibility evidence and final scholarship rate.</label>
@@ -199,7 +190,7 @@ function showCase(){
  const pending=count(a.evidence,e=>e.status==='Pending');
  const body=drawerTab==='decision'?decide(a):drawerTab==='profile'?profileSummary(a):drawerTab==='evidence'?evidencePanel(a):historyView(a);
  dialog('Application #'+a.id,`<div class="stack"><div class="between case-summary"><div class="identity">${avatar(a.name,a.id)}<div><h2>${esc(a.name)}</h2><small>Applicant #${esc(a.applicantId??a.owner)} · ${esc(a.email)}</small></div></div><div class="actions">${badge(labelStatus(a))}${next}</div></div>
- ${page==='applications'?kv('Assigned to',reviewerLabel({reviewerId:me.id,reviewerName:me.name})):''}
+ ${page==='applications'?kv('Assigned to',reviewerLabel(a)):''}
  ${tabBar([['decision',a.offer?'Offer':'Decision'],['profile','Profile'],['evidence','Evidence'+(pending?' ('+pending+')':'')],['history','History']],drawerTab,'caseTab')}<div id="casebody">${body}</div>
  ${drawerTab==='evidence'&&verified(a)&&a.status==='UnderReview'?button('Continue to decision','caseTab:decision','arrow','btn primary'):''}</div>`,true);
 }
@@ -217,7 +208,7 @@ function auditRows(security,sort){
 function audit(){
  const security=filters.type==='security',sort=filters.sort||'new';
  const rows=auditRows(security,sort);
- return heading('Audit log','Read-only history of recorded events.',security?'':periodPicker())+
+ return heading('Audit log',security?'Up to 500 recent events in the past 365 days.':'Read-only history of assigned cases.',security?'':periodPicker())+
  tabBar([['history','Application history'],['security','Security events']],security?'security':'history','audit')+toolsBar(selectBox('sort',[['new','Newest first'],['old','Oldest first']],sort,'Sort','data-filter'))+
  '<div class="card">'+pages(rows,['Date and time','Actor',security?'Event':'Status change',security?'Result':'Application'],x=>tr([dateStr(x.at,true),esc(x.by),esc(x.event),security?badge(x.result):button('#'+x.id,'case:'+x.id,'','textbtn')]))+'</div>';
 }
