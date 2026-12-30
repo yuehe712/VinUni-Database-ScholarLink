@@ -1,0 +1,9 @@
+.private/
+.venv/
+.env
+.env.*
+__pycache__/
+*.py[cod]
+*.log
+*.key
+*.pem
