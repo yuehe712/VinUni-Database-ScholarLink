@@ -39,7 +39,6 @@ All application records and personal information used in this project are synthe
 - Scholarship eligibility assessment and allocation.
 - Admission offer management.
 - Academic structure and applicant account management.
-- Administrator account creation.
 - Security audit logs and application status history.
 
 ### Analytics and Reporting
@@ -72,7 +71,6 @@ For detailed functional and non-functional requirements, see [requirements.md](r
 | [backend/](backend/) | Flask application, API endpoints, authentication, business logic, and database integration |
 | [database/](database/) | Database schema, seed data, indexes, views, stored procedures, triggers, security, and reporting queries |
 | [report/](report/) | Entity-relationship diagram and data dictionary |
-| [tests/](tests/) | Database test suite and its latest results |
 | [requirements.md](requirements.md) | Functional requirements, non-functional requirements, and business rules |
 | README.md | Project overview and installation instructions |
 
@@ -110,7 +108,7 @@ The database implementation incorporates:
 
 The additional [08_portal.sql](backend/08_portal.sql) script provides database extensions required by the web application. It is independent of `08_reporting.sql` and is executed automatically during local web application setup.
 
-Run `09_performance_tests.sql` with a DBA account after selecting the schema. It prints `EXPLAIN ANALYZE` plans of five common queries without and with the indexes. No row is changed.
+To update an existing database, back it up and run `python -m backend.migrate_admission_periods` (add `--database scholarlink` for the group SQL installation).
 
 ## 6. Sample Dataset
 
@@ -198,37 +196,7 @@ The MySQL implementation in this repository is the primary database deliverable 
 All users accessing the online demonstration share a centralized PostgreSQL database. Newly submitted applications, review decisions, and scholarship allocations are persisted and reflected in the corresponding dashboards upon refresh.
 The online demonstration operates independently of the local MySQL environment. The MySQL implementation remains the primary database deliverable for COMP3030.
 
-## 10. Running Locally
-
-Requirements: MySQL 8.0.18 or later and Python 3. On macOS or Linux, run from the repository root:
-
-```bash
-bash backend/start.command
-```
-
-The first start creates a virtual environment, installs the packages, asks for the local MySQL password and creates a separate database. The site opens at `http://127.0.0.1:5080/`.
-
-On Windows, run from the repository root:
-
-```
-py -m venv backend\.venv
-backend\.venv\Scripts\python -m pip install -r backend\requirements.txt
-backend\.venv\Scripts\python -m backend.setup_db
-backend\.venv\Scripts\python -m backend.serve 5080
-```
-
-## 11. Updating an Existing Database
-
-Databases created by an earlier version need one update for the October 15 – August 15 admission calendar and the current stored procedures. Stop the application, back up the database, then run from the repository root with the virtual environment active:
-
-```bash
-python -m backend.migrate_admission_periods                          # local web installation
-python -m backend.migrate_admission_periods --database scholarlink   # group SQL installation
-```
-
-The command corrects the periods, adds 2027-2028, refreshes the stored procedures without changing their grants, and prints application counts before and after. It keeps all records and can be run again safely. Submissions outside every window are listed in `applications_outside_windows.csv`.
-
-## 12. Team Members
+## 13. Team Members
 
 | Team Member | Student ID |
 |---|---|
