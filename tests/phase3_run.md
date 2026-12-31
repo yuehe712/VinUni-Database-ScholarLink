@@ -34,7 +34,6 @@ This report records only actual execution. See test_results.md for static review
 | P03A | BR03,BR08-10,FR06 | sp_submit_application | Reject closed intake even for complete application | Draft/history unchanged | All coded assertions passed | PASS |
 | P03B | BR03,BR05,BR08-10 | sp_submit_application | Open admission window (actual or explicitly simulated); missing CV and valid submit | Missing CV denied; complete application submitted and assigned | All coded assertions passed; Actual workflow date 2026-12-31 (UTC+07:00) | PASS |
 | P03C | BR03,BR05,BR08-10 | sp_submit_application | Test missing identity, excessive essay, nonconsecutive rank and missing mandatory documents | Every invalid submission remains Draft; no history side effects | All coded assertions passed | PASS |
-| P03D | BR08,FR03,FR06 | sp_submit_application, sec_applicant_catalogue | Twelve boundary dates under the scoped session clock | Only the intake containing the date is Open; it alone accepts the submission | All coded assertions passed | PASS |
 | P04 | BR04,BR11,BR26 | sp_withdraw_application | Owner withdraws draft; wrong owner/repeat denied | Withdrawn terminal and one transition | All coded assertions passed | PASS |
 | P05 | BR11,BR12 | sp_start_review | Wrong assignee denied; assigned starts review | UnderReview, audit row once | All coded assertions passed | PASS |
 | P06 | BR05,BR06,BR12,FR10 | sp_verify_document | Invalid reviewer/rejection reason; verify mandatory document | Correct actor/time, repeat denied | All coded assertions passed | PASS |
@@ -59,12 +58,8 @@ This report records only actual execution. See test_results.md for static review
 | P25 | BR03,BR27 | sp_save_high_school | Create school and reject invalid boolean | Saved school; no invalid classification | All coded assertions passed | PASS |
 | P26 | BR13,BR14,FR04 | sp_save_scholarship | Create independently named RuleCode catalogue configuration | RuleCode and rate persist; invalid rate denied | All coded assertions passed | PASS |
 | P27 | BR29,BR30,FR01 | sp_set_account_status | Suspend and deactivate account; revoke outstanding token | Login and own case access blocked; event appended | All coded assertions passed | PASS |
-| P28 | BR11,BR19,FR08 | sp_cancel_approval | Cancel an approval blocked by a full slot; wrong actor and issued offer denied | Offer and awards removed, event logged; case can be approved again or rejected | All coded assertions passed | PASS |
-| P29 | BR03,NFR05 | sp_draft_write | Values outside the allowed lists | Validation error, no open transaction or lock, draft unchanged | All coded assertions passed | PASS |
 | S01 | BR04,FR01,FR06 | sec_login_lookup;sec_session_status;sec_applicant_cases | Read correct login/session and own case scope | Only own applications, unknown login empty | All coded assertions passed | PASS |
 | S02 | BR02,BR04,NFR02 | sec_save_identity;sec_applicant_identity;sec_admin_identity | Save randomized encrypted bundle, verify HMAC/digest before AES decrypt; deny wrong actor | Correct plaintext round-trip only after integrity check; own scoped access | All coded assertions passed | PASS |
-| S12 | BR02,BR06 | sec_save_identity | Later draft saves the same identity, then another one, after an earlier submission | Same number accepted with a fresh IV; a different number denied; stored identity unchanged | All coded assertions passed | PASS |
-| S13 | FR01,BR01,BR30 | sec_create_admin | Administrator creates an administrator; applicant actor, duplicate employee ID and other roles denied | Matching subtype, active sign-in, one event | All coded assertions passed | PASS |
 | S03 | BR04,FR05,FR10 | sec_admin_cases;sec_admin_queue;sec_admin_identity | Assigned admin scoped case and pending queue | Own assigned cases only; identity denied to other admin | All coded assertions passed | PASS |
 | S04 | BR04,BR28,FR05 | sec_case_detail_core;sec_applicant_detail;sec_admin_detail | Detail wrapper and core authorization; approved offer hidden from applicant | Allowed detail sets, wrong actor denied, helper inaccessible | All coded assertions passed | PASS |
 | S05 | BR04,BR28,NFR03 | sec_admin_search | Search filter, injection-like name, invalid sort, waitlist scope | Search bound safely and only assigned records | All coded assertions passed | PASS |
@@ -134,6 +129,6 @@ This report records only actual execution. See test_results.md for static review
 | BR01X | BR15,BR17-19 | sp_approve_offer | WomenInTech must match selected major and gender; VingroupFamily requires qualifying parent | Wrong scope and parent denied; verified manual Vinschool attestation permitted in TX02 | All coded assertions passed | PASS |
 | TRP01 | BR02-06,BR27 | draft profile/evidence triggers TR05-43 | Exercise allowed draft insert/update/delete for every protected table and all four links | All valid draft operations succeed; rollback restores no draft child items | All coded assertions passed | PASS |
 
-Summary: PASS: 127
+Summary: PASS: 122
 
 Readiness: Executed Python assertions passed; review SQL constraint results and listed backend/coverage gaps separately.
