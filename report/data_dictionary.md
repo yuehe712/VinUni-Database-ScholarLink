@@ -8,7 +8,7 @@ Source: the accompanying 01_schema.sql, latest update on 29 December 2026 and th
 
 - APPLICANT.UserID is the shared subtype key and APPLICANT.ApplicantID is the application business key. The encrypted identity bundle uses AES-256-CBC plus integrity HMAC and lookup HMAC (separate private keys). All four fields must be NULL or non-NULL together. Ciphertext supports 1–64 bytes of normalized UTF-8 input plus padding. Lookup digest uniqueness is account-level; MySQL permits multiple NULLs. No raw IdentificationID is stored. Use the same canonicalization (trim and uppercase) and 8-byte big-endian UserID MAC binding in loader/backend.
 - PROFILE_VERSION remains an annual application snapshot. Structured addresses are nullable during draft and ward/commune may be absent when unknown. Seed keeps existing street and city; ward is not inferred. SubmittedName and SubmittedEmail are refreshed from the current account at submission and then preserved. An encrypted applicant identity is required by the submission procedure.
-- Application date checks against the Open admission period require cross-table validation; annual March 15–August 15 date bounds are constrained within ADMISSION_PERIOD. Review/issue can continue afterward.
+- Application date checks against the Open admission period require cross-table validation; annual October 15 (preceding year)–August 15 date bounds are constrained within ADMISSION_PERIOD. Review/issue can continue afterward.
 - DocumentType CV and IdentityDocument must each occur exactly once for a submitted application; every listed activity must have a same-profile document. These are submission workflow checks, not universal draft cardinality constraints. References are optional, but all supplied documents and references must be Verified before Form Passed. Form Passed is a milestone; Interview Passed is Outcome=Pass.
 - Administrator reassignment by the current active assignee is allowed only on an active submitted case before Pass or Fail; verify the new assignee and forbid reassignment afterward. The Pass recorder must approve and issue; the row CHECK enforces approval/issue actor equality but the interview and assignment relationship requires controlled workflow.
 - ADMISSION_OFFER.RespondedBy → APPLICANT.UserID; verify the owner through APPLICATION.ApplicantID → APPLICANT.ApplicantID. Approved offers have no issue actor/time or deadline; Issued offers reserve capacity. Accepted offers consume capacity; Declined and Expired free capacity. Expiry is scheduled periodically through an authorized procedure. Approved offers occupy no slots. The deadline is exactly IssuedAt + 14 days; acceptance/decline is strict before it.
@@ -52,13 +52,13 @@ Inline primary key and AUTO_INCREMENT declarations appear in the column table ab
 
 ## admission_period
 
-One annual intake with a fixed March 15–August 15 inclusive submission window; review can continue thereafter.
+One annual intake with a fixed October 15 (preceding year)–August 15 inclusive submission window; review can continue thereafter.
 
 | Column | Type | Nullable | Default | Key | Description |
 |---|---|---|---|---|---|
 | AdmissionPeriodID | `INT` | No | — | PK, AUTO | Admission period |
-| AcademicYear | `CHAR(9)` | No | — | UQ | YYYY-YYYY+1; first year determines March 15–August 15 submission window |
-| OpeningDate | `DATE` | No | — | — | March 15 in first year of AcademicYear, inclusive |
+| AcademicYear | `CHAR(9)` | No | — | UQ | YYYY-YYYY+1; first year determines the October 15 (preceding year)–August 15 submission window |
+| OpeningDate | `DATE` | No | — | — | October 15 of the year before the first year of AcademicYear, inclusive |
 | ClosingDate | `DATE` | No | — | — | August 15 in first year of AcademicYear, inclusive; review may continue afterward |
 | Status | `ENUM('Planned','Open','Closed')` | No | 'Planned' | — | Lifecycle state |
 
@@ -67,7 +67,7 @@ One annual intake with a fixed March 15–August 15 inclusive submission window;
 - `CONSTRAINT uq_admission_period_AcademicYear UNIQUE (AcademicYear)`
 - `CONSTRAINT ck_admission_period_1 CHECK (ClosingDate >= OpeningDate)`
 - `CONSTRAINT ck_admission_period_2 CHECK (AcademicYear REGEXP '^[0-9]{4}-[0-9]{4}$')`
-- `CONSTRAINT ck_admission_period_3 CHECK (MONTH(OpeningDate)=3 AND DAYOFMONTH(OpeningDate)=15 AND MONTH(ClosingDate)=8 AND DAYOFMONTH(ClosingDate)=15 AND YEAR(OpeningDate)=YEAR(ClosingDate) AND YEAR(OpeningDate)=CAST(SUBSTRING(AcademicYear,1,4) AS UNSIGNED) AND CAST(SUBSTRING(AcademicYear,6,4) AS UNSIGNED)=YEAR(OpeningDate)+1)`
+- `CONSTRAINT ck_admission_period_3 CHECK (MONTH(OpeningDate)=10 AND DAYOFMONTH(OpeningDate)=15 AND MONTH(ClosingDate)=8 AND DAYOFMONTH(ClosingDate)=15 AND YEAR(ClosingDate)=YEAR(OpeningDate)+1 AND YEAR(ClosingDate)=CAST(SUBSTRING(AcademicYear,1,4) AS UNSIGNED) AND CAST(SUBSTRING(AcademicYear,6,4) AS UNSIGNED)=YEAR(ClosingDate)+1)`
 
 Inline primary key and AUTO_INCREMENT declarations appear in the column table above.
 
