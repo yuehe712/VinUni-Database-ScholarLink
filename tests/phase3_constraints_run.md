@@ -1,6 +1,6 @@
 # ScholarLink Phase 3 execution evidence
 
-Environment: MySQL 26.7.0; owner; rollback-only fixture
+Environment: MySQL 8.0.46-0ubuntu0.24.04.6; owner; rollback-only fixture
 
 This report records only actual execution. See test_results.md for static review, coverage limitations and setup.
 

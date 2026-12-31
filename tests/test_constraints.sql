@@ -17,7 +17,7 @@ BEGIN
     PREPARE phase3_p FROM @phase3_stmt;
     SAVEPOINT phase3_case;
     BEGIN
-        DECLARE CONTINUE HANDLER FOR SQLEXCEPTION
+        DECLARE CONTINUE HANDLER FOR SQLEXCEPTION, 1265
             GET DIAGNOSTICS CONDITION 1 got=MYSQL_ERRNO;
         EXECUTE phase3_p;
     END;
@@ -77,8 +77,8 @@ BEGIN
     CALL phase3_constraint_check('DC17','Partial identity bundle','UPDATE applicant SET IdentityNumberEncrypted=REPEAT("x",16) WHERE UserID=@u',3819);
     CALL phase3_constraint_check('DC18','Full bundle shape accepted','UPDATE applicant SET IdentityNumberEncrypted=REPEAT("x",16),IdentityNumberIV=REPEAT("i",16),IdentityNumberMAC=REPEAT("m",32),IdentityNumberLookupHMAC=UNHEX(SHA2(@tag,256)) WHERE UserID=@u',0);
     CALL phase3_constraint_check('DC19','Duplicate identity lookup digest','UPDATE applicant a JOIN applicant b ON b.UserID=@otheruser SET a.IdentityNumberEncrypted=b.IdentityNumberEncrypted,a.IdentityNumberIV=b.IdentityNumberIV,a.IdentityNumberMAC=b.IdentityNumberMAC,a.IdentityNumberLookupHMAC=b.IdentityNumberLookupHMAC WHERE a.UserID=@u',1062);
-    CALL phase3_constraint_check('DC20','Invalid calendar dates','INSERT INTO admission_period(AcademicYear,OpeningDate,ClosingDate) VALUES("2090-2091","2090-03-14","2090-08-15")',3819);
-    CALL phase3_constraint_check('DC21','Exact calendar boundaries','INSERT INTO admission_period(AcademicYear,OpeningDate,ClosingDate) VALUES("2090-2091","2090-03-15","2090-08-15")',0);
+    CALL phase3_constraint_check('DC20','Invalid calendar dates','INSERT INTO admission_period(AcademicYear,OpeningDate,ClosingDate) VALUES("2090-2091","2089-10-14","2090-08-15")',3819);
+    CALL phase3_constraint_check('DC21','Exact calendar boundaries','INSERT INTO admission_period(AcademicYear,OpeningDate,ClosingDate) VALUES("2090-2091","2089-10-15","2090-08-15")',0);
     CALL phase3_constraint_check('DC22','Offer discount below floor','UPDATE admission_offer SET ApprovedDiscountPercent=34.99 WHERE OfferID=@offer',3819);
     CALL phase3_constraint_check('DC23','Offer discount above ceiling','UPDATE admission_offer SET ApprovedDiscountPercent=100.01 WHERE OfferID=@offer',3819);
     CALL phase3_constraint_check('DC24','Offer discount upper boundary','UPDATE admission_offer SET ApprovedDiscountPercent=100 WHERE OfferID=@offer',0);

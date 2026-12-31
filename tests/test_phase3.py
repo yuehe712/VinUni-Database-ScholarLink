@@ -2,7 +2,7 @@
 """ScholarLink Phase 3 — disposable MySQL 8/26. See test_results.md.
 --init installs original 00–07 into an EMPTY, disposable instance.
 --run executes the registered tests and writes a redacted Markdown run report.
---run --simulate-open-window enables a scoped session clock for P03B/C04B
+--run --simulate-open-window enables a scoped session clock for P03B/C04B/P03D
 outside the annual opening window. Start the disposable server with
 --sysdate-is-now and --skip-log-bin; never use these settings on the main DB.
 Never point this script at the main or web database. Reinitialize a fresh instance for every run.
@@ -88,6 +88,8 @@ def scalar(c, sql, args=()):
 def call(c, proc, *args):
     check(re.fullmatch(r"(?:sp|sec)_[a-z_]+",proc),"invalid routine identifier")
     return query(c,"CALL "+proc+"("+",".join(["%s"]*len(args))+")",args)
+def in_window(d):
+    return (d.month,d.day)>=(10,15) or (d.month,d.day)<=(8,15)
 def denied(fn, errno=(1644,), message=None):
     import mysql.connector
     try: fn()
@@ -223,7 +225,7 @@ class Suite:
         """Fail before running any tests if the requested clock cannot be used."""
         if not self.simulate_open_window:return
         today=self.s("SELECT DATE(SYSDATE())")
-        if dt.date(today.year,3,15)<=today<=dt.date(today.year,8,15):return
+        if in_window(today):return
         equal(self.s("SELECT @@GLOBAL.log_bin"),0,"Simulated clock requires --skip-log-bin on the disposable instance")
         # Use a known timestamp to prove SYSDATE obeys the session clock for every relevant role.
         probe=dt.date(2001,6,15)
@@ -237,19 +239,19 @@ class Suite:
                 query(c,"SET SESSION timestamp=DEFAULT")
     @contextmanager
     def open_submission_window(self):
-        """Use real time when possible; otherwise future June 15 in a new synthetic intake.
+        """Use real time when possible; otherwise future January 15 in a new synthetic intake.
         No schema edits, clock privileges or global clock changes. Reset every session.
         """
         today=self.s("SELECT DATE(SYSDATE())")
-        if not dt.date(today.year,3,15)<=today<=dt.date(today.year,8,15):
+        if not in_window(today):
             if not self.simulate_open_window:
                 raise Skip("outside admission window; use --simulate-open-window on a disposable server started with --sysdate-is-now")
             # Never backdate a draft's audit timestamps or reuse a seeded intake for simulation.
-            year=today.year if today.month<6 else today.year+1
+            year=today.year+1
             while self.s("SELECT COUNT(*) FROM admission_period WHERE AcademicYear=%s",f"{year}-{year+1}"):
                 year+=1
             check(year<=2037,"synthetic date exceeds portable MySQL timestamp range")
-            today=dt.date(year,6,15)
+            today=dt.date(year,1,15)
             local=dt.timezone(dt.timedelta(hours=7))
             self.clock_epoch=int(dt.datetime.combine(today,dt.time(12),local).timestamp())
             self.clock_note=f"Simulated workflow date {today} (UTC+07:00; session clock only)"
@@ -265,7 +267,8 @@ class Suite:
                     touched.append(c)
                     equal(scalar(c,"SELECT DATE(SYSDATE())"),today,
                           "Session clock ineffective; start disposable mysqld with --sysdate-is-now")
-            year=f"{today.year}-{today.year+1}"
+            start=today.year+1 if (today.month,today.day)>=(10,15) else today.year
+            year=f"{start}-{start+1}"
             pr=self.q("SELECT AdmissionPeriodID,Status FROM admission_period WHERE AcademicYear=%s",year)
             if pr:
                 period=pr[0]["AdmissionPeriodID"];old_status=pr[0]["Status"]
@@ -308,13 +311,13 @@ class Suite:
     def commitments(self,slot):
         return self.s("SELECT COUNT(*) FROM award_slot l JOIN scholarship_award w USING(ScholarshipAwardID) JOIN admission_offer o USING(OfferID) WHERE SlotAllocationID=%s AND OfferStatus IN ('Issued','Accepted')",slot)
 
-@test("I01","NFR04,NFR09","information_schema","Object counts and names exactly match supplied core SQL","33 tables, 195 columns, 11 views, 48 procedures, 46 triggers, 12 explicit indexes")
+@test("I01","NFR04,NFR09","information_schema","Object counts and names exactly match supplied core SQL","33 tables, 195 columns, 11 views, 50 procedures, 46 triggers, 12 explicit indexes")
 def installation(s):
     for kind,sql,expected in [
         ("tables","SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='scholarlink' AND table_type='BASE TABLE'",33),
         ("columns","SELECT COUNT(*) FROM information_schema.columns c JOIN information_schema.tables t USING(table_schema,table_name) WHERE c.table_schema='scholarlink' AND t.table_type='BASE TABLE'",195),
         ("views","SELECT COUNT(*) FROM information_schema.views WHERE table_schema='scholarlink'",11),
-        ("routines","SELECT COUNT(*) FROM information_schema.routines WHERE routine_schema='scholarlink' AND routine_type='PROCEDURE'",48),
+        ("routines","SELECT COUNT(*) FROM information_schema.routines WHERE routine_schema='scholarlink' AND routine_type='PROCEDURE'",50),
         ("triggers","SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema='scholarlink'",46),
         ("indexes","SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='scholarlink' AND index_name LIKE 'idx\\_%'",12)]:
         actual=s.s(sql);equal(actual,expected,f"{kind} count: expected {expected}, found {actual}")
@@ -325,10 +328,10 @@ def installation(s):
         ("06_triggers.sql",r"CREATE TRIGGER (trg_[a-z_]+)","SELECT TRIGGER_NAME FROM information_schema.triggers WHERE trigger_schema='scholarlink'","TRIGGER_NAME"),
         ("07_security.sql",r"PROCEDURE (sec_[a-z_]+)\(","SELECT ROUTINE_NAME FROM information_schema.routines WHERE routine_schema='scholarlink' AND routine_name LIKE 'sec\\_%'","ROUTINE_NAME")]:
         equal({r[column] for r in s.q(sql)},set(re.findall(pattern,source(file))),file+" inventory")
-@test("I02","BR08,BR11,BR22,BR28,NFR09","seed","Independent counts and acceptance rate","1500 apps, 3 periods, 10 waitlists, 316 issued, 239 accepted, 15 approved, 75.63%")
+@test("I02","BR08,BR11,BR22,BR28,NFR09","seed","Independent counts and acceptance rate","1500 apps, 4 periods, 10 waitlists, 316 issued, 239 accepted, 15 approved, 75.63%")
 def seed(s):
     for sql,n in [
-        ("SELECT COUNT(*) FROM application",1500),("SELECT COUNT(*) FROM admission_period",3),
+        ("SELECT COUNT(*) FROM application",1500),("SELECT COUNT(*) FROM admission_period",4),
         ("SELECT COUNT(*) FROM interview i JOIN application a USING(ApplicationID) WHERE Outcome='Waitlist' AND Status='Interview'",10),
         ("SELECT COUNT(*) FROM admission_offer WHERE IssuedAt IS NOT NULL",316),
         ("SELECT COUNT(*) FROM admission_offer WHERE OfferStatus='Accepted'",239),
@@ -499,6 +502,35 @@ def submit_negative(s):
         equal(s.s("SELECT COUNT(*) FROM application_status_history WHERE ApplicationID=%s",a),1)
     finally:s.x("UPDATE admission_period SET Status=%s WHERE AdmissionPeriodID=%s",old,s.period)
 
+WINDOW_DATES=[("2023-10-15","2024-2025"),("2024-08-15","2024-2025"),("2024-08-16",None),("2024-10-15","2025-2026"),
+    ("2025-08-15","2025-2026"),("2025-10-15","2026-2027"),("2026-08-15","2026-2027"),("2026-10-14",None),
+    ("2026-10-15","2027-2028"),("2026-12-31","2027-2028"),("2027-08-15","2027-2028"),("2027-08-16",None)]
+@test("P03D","BR08,FR03,FR06","sp_submit_application, sec_applicant_catalogue","Twelve boundary dates under the scoped session clock","Only the intake containing the date is Open; it alone accepts the submission")
+def window_dates(s):
+    if not s.simulate_open_window:raise Skip("use --simulate-open-window on a disposable server started with --sysdate-is-now")
+    equal(s.s("SELECT @@GLOBAL.log_bin"),0,"Simulated clock requires --skip-log-bin on the disposable instance")
+    periods=s.q("SELECT AdmissionPeriodID,AcademicYear,Status FROM admission_period WHERE AdmissionPeriodID<=4 ORDER BY 1")
+    try:
+        # Dates alone must decide: no period carries a staff closure during this check.
+        s.x("UPDATE admission_period SET Status='Planned' WHERE AdmissionPeriodID<=4")
+        for day,expected in WINDOW_DATES:
+            for clock in ("00:00:00","23:59:59"):
+                epoch=int(dt.datetime.fromisoformat(f"{day}T{clock}+07:00").timestamp())
+                for c in (s.o,s.a,s.d):
+                    query(c,"SET SESSION timestamp=%s",(epoch,))
+                    equal(str(scalar(c,"SELECT DATE(SYSDATE())")),day,"Session clock ineffective; start disposable mysqld with --sysdate-is-now")
+                for p in periods:
+                    u,a,_=s.filled(p["AdmissionPeriodID"])
+                    shown=next(r for rs in call(s.a,"sec_applicant_catalogue",u) for r in rs if r.get("AcademicYear")==p["AcademicYear"])
+                    equal(shown["Status"]=="Open",p["AcademicYear"]==expected,f"{day} {p['AcademicYear']} status")
+                    if p["AcademicYear"]==expected:
+                        call(s.a,"sp_submit_application",u,a);equal(s.status(a),"Submitted")
+                    else:
+                        denied(lambda:call(s.a,"sp_submit_application",u,a),message="intake closed");equal(s.status(a),"Draft")
+    finally:
+        for c in (s.o,s.a,s.d):query(c,"SET SESSION timestamp=DEFAULT")
+        for p in periods:s.x("UPDATE admission_period SET Status=%s WHERE AdmissionPeriodID=%s",p["Status"],p["AdmissionPeriodID"])
+
 @test("P04","BR04,BR11,BR26","sp_withdraw_application","Owner withdraws draft; wrong owner/repeat denied","Withdrawn terminal and one transition")
 def withdraw(s):
     u,a,_=s.draft();other,_=s.user()
@@ -651,11 +683,11 @@ def major(s):
     call(s.d,"sp_save_major",s.admin,m,s.college,"P3 major "+s.tag,"Inactive")
     equal(s.s("SELECT Status FROM major WHERE MajorID=%s",m),"Inactive")
     denied(lambda:call(s.d,"sp_save_major",s.admin,m,-1,"P3 major "+s.tag,"Inactive"),(1452,))
-@test("P23","BR08,FR03","sp_save_admission_period","Create annual period and reject invalid year","Exact March 15/Aug 15 dates")
+@test("P23","BR08,FR03","sp_save_admission_period","Create annual period and reject invalid year","Exact Oct 15 (preceding year)/Aug 15 dates")
 def period(s):
     yr=2090
     p=call(s.d,"sp_save_admission_period",s.admin,None,f"{yr}-{yr+1}","Planned")[0][0]["AdmissionPeriodID"]
-    equal(s.q("SELECT OpeningDate,ClosingDate FROM admission_period WHERE AdmissionPeriodID=%s",p),[{"OpeningDate":dt.date(yr,3,15),"ClosingDate":dt.date(yr,8,15)}])
+    equal(s.q("SELECT OpeningDate,ClosingDate FROM admission_period WHERE AdmissionPeriodID=%s",p),[{"OpeningDate":dt.date(yr-1,10,15),"ClosingDate":dt.date(yr,8,15)}])
     denied(lambda:call(s.d,"sp_save_admission_period",s.admin,p,"2090-2092","Open"))
 @test("P24","BR07,BR09","sp_set_period_major","Add/remove unused major from test intake; protect submitted intake","Membership changes only where permitted")
 def period_major(s):
@@ -685,6 +717,36 @@ def account_status(s):
     call(s.auth,"sp_set_account_status",s.admin,u,"Deactivated")
     equal(s.s("SELECT AccountStatus FROM `user` WHERE UserID=%s",u),"Deactivated")
     equal(s.s("SELECT COUNT(*) FROM security_event_log WHERE EventType='ACCOUNT_STATUS_CHANGE' AND TargetResource=%s",f"User:{u}"),2)
+
+    # An administrator with open cases must hand them over first; otherwise nobody could act on them.
+    _,case=s.submitted();staff=s.s("SELECT AssignedAdminID FROM application WHERE ApplicationID=%s",case)
+    denied(lambda:call(s.auth,"sp_set_account_status",s.other,staff,"Deactivated"),message="open cases")
+    equal(s.s("SELECT AccountStatus FROM `user` WHERE UserID=%s",staff),"Active")
+    free=call(s.auth,"sec_create_admin",s.admin,"P3 free",f"free-{s.tag}@phase3.invalid",s.hash(),"F"+s.tag)[0][0]["UserID"]
+    call(s.auth,"sp_set_account_status",s.admin,free,"Deactivated")
+    equal(s.s("SELECT AccountStatus FROM `user` WHERE UserID=%s",free),"Deactivated")
+@test("P28","BR11,BR19,FR08","sp_cancel_approval","Cancel an approval blocked by a full slot; wrong actor and issued offer denied","Offer and awards removed, event logged; case can be approved again or rejected")
+def cancel_approval(s):
+    sid,slot=s.limited(0);_,a=s.passed();o=s.approve(a,[sid])
+    denied(lambda:call(s.d,"sp_issue_offer",s.admin,o))
+    denied(lambda:call(s.d,"sp_cancel_approval",s.other,o),message="Unauthorized");equal(s.offerstatus(o),"Approved")
+    call(s.d,"sp_cancel_approval",s.admin,o)
+    equal(s.s("SELECT COUNT(*) FROM admission_offer WHERE ApplicationID=%s",a),0)
+    equal(s.s("SELECT COUNT(*) FROM scholarship_award WHERE OfferID=%s",o),0);equal(s.status(a),"Interview")
+    equal(s.s("SELECT COUNT(*) FROM security_event_log WHERE EventType='OFFER_APPROVAL_CANCELLED' AND UserID=%s AND TargetResource=%s",s.admin,f"Application:{a}"),1)
+    again=s.approve(a);call(s.d,"sp_issue_offer",s.admin,again)
+    denied(lambda:call(s.d,"sp_cancel_approval",s.admin,again));equal(s.offerstatus(again),"Issued")
+    _,b=s.passed();call(s.d,"sp_cancel_approval",s.admin,s.approve(b));call(s.d,"sp_reject_application",s.admin,b,"Synthetic reason");equal(s.status(b),"Rejected")
+@test("P29","BR03,NFR05","sp_draft_write","Values outside the allowed lists","Validation error, no open transaction or lock, draft unchanged")
+def draft_enums(s):
+    u,a,_=s.draft()
+    for entity,op,data in (("profile_version","Save",{"Gender":"X"}),("standardized_test_result","Create",{"TestName":"HSK 5","ScoreOrLevel":"5","ObtainedDate":"2026-01-01"}),
+        ("award_and_honor","Create",{"AwardName":"A","IssuingOrganization":"B","ReceivedDate":"2026-01-01","AwardLevel":"X"}),("supporting_document","Create",{"DocumentType":"X","FileReference":"p3"})):
+        denied(lambda:call(s.a,"sp_draft_write",u,a,entity,op,None,None,json.dumps(data)),message="allowed list")
+        # Another connection can lock the row at once, so the failed call left no transaction behind.
+        s.o.start_transaction();rows(s.o,"SELECT ApplicationID FROM application WHERE ApplicationID=%s FOR UPDATE NOWAIT",(a,));s.o.rollback()
+    call(s.a,"sp_draft_write",u,a,"standardized_test_result","Create",None,None,json.dumps({"TestName":"IELTS","ScoreOrLevel":"7","ObtainedDate":"2026-01-01"}))
+    equal(s.s("SELECT COUNT(*) FROM standardized_test_result WHERE ApplicationID=%s",a),1)
 
 # Security procedure tests. Core helper routines are reached through the public wrappers
 # and explicitly denied to runtime accounts; owner-level calls verify the helper itself.
@@ -716,6 +778,26 @@ def crypto(s):
     check(hmac.compare_digest(hmac.digest(keys["mac"],su.to_bytes(8,"big")+si+sc,"sha256"),bytes(seed["IdentityNumberMAC"])),"seed MAC mismatch")
     check(hmac.compare_digest(hmac.digest(keys["lookup"],sv,"sha256"),bytes(seed["IdentityNumberLookupHMAC"])),"seed lookup mismatch")
     equal(bytes(s.s("SELECT AES_DECRYPT(%s,%s,%s)",sc,keys["aes"],si)),sv)
+@test("S12","BR02,BR06","sec_save_identity","Later draft saves the same identity, then another one, after an earlier submission","Same number accepted with a fresh IV; a different number denied; stored identity unchanged")
+def identity_lock(s):
+    u,a=s.submitted();later=s.s("SELECT AdmissionPeriodID FROM admission_period WHERE AcademicYear='2026-2027'")
+    b=call(s.a,"sp_create_application",u,later)[0][0]["ApplicationID"]
+    s.bundle(u,b);before=s.q("SELECT * FROM applicant WHERE UserID=%s",u)
+    denied(lambda:call(s.a,"sec_save_identity",u,b,secrets.token_bytes(16),secrets.token_bytes(16),secrets.token_bytes(32),secrets.token_bytes(32)),message="locked")
+    equal(s.q("SELECT * FROM applicant WHERE UserID=%s",u),before)
+@test("S13","FR01,BR01,BR30","sec_create_admin","Administrator creates an administrator; applicant actor, duplicate employee ID and other roles denied","Matching subtype, active sign-in, one event")
+def create_admin(s):
+    mail=f"new-{s.tag}@phase3.invalid"
+    uid=call(s.auth,"sec_create_admin",s.admin,"P3 new admin",mail,s.hash(),"N"+s.tag)[0][0]["UserID"]
+    equal(s.s("SELECT EmployeeID FROM administrator WHERE UserID=%s",uid),"N"+s.tag)
+    equal(call(s.auth,"sec_login_lookup",mail)[0][0]["Role"],"Administrator")
+    equal(s.s("SELECT COUNT(*) FROM security_event_log WHERE EventType='ADMIN_ACCOUNT_CREATED' AND UserID=%s AND TargetResource=%s",s.admin,f"User:{uid}"),1)
+    u,_=s.user()
+    denied(lambda:call(s.auth,"sec_create_admin",u,"X","x-"+mail,s.hash(),"X"+s.tag))
+    denied(lambda:call(s.auth,"sec_create_admin",s.admin,"X","x-"+mail,s.hash(),"N"+s.tag),(1062,))
+    equal(s.s("SELECT COUNT(*) FROM `user` WHERE Email=%s","x-"+mail),0)
+    denied(lambda:call(s.d,"sec_create_admin",s.admin,"X","x-"+mail,s.hash(),"X"+s.tag),(1370,))
+    call(s.auth,"sp_set_account_status",s.admin,uid,"Deactivated")
 @test("S03","BR04,FR05,FR10","sec_admin_cases;sec_admin_queue;sec_admin_identity","Assigned admin scoped case and pending queue","Own assigned cases only; identity denied to other admin")
 def admin_scope(s):
     u,a=s.submitted(True)
@@ -1082,7 +1164,7 @@ def main():
     p.add_argument("--isolated",action="store_true",help="confirm dedicated disposable instance, never the main database")
     p.add_argument("--output",type=Path)
     p.add_argument("--simulate-open-window",action="store_true",
-                   help="allow session clock for P03B/C04B only; requires disposable mysqld --sysdate-is-now")
+                   help="allow session clock for P03B/C04B/P03D only; requires disposable mysqld --sysdate-is-now")
     args=p.parse_args()
     if args.simulate_open_window and not args.run:p.error("--simulate-open-window requires --run")
     if args.list:

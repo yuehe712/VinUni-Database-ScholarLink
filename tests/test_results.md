@@ -1,5 +1,9 @@
 # ScholarLink — Phase 3 Database Testing
 
+## Revision of 2026-12-31
+
+After BR08 changed to October 15–August 15 with a fourth period and the remaining defects were corrected, the suite was run again on a disposable MySQL 8.0.46 instance: 38/38 SQL constraints and 127/127 Python assertions passed. The inventory is now 50 stored procedures. New cases: P03D (twelve boundary dates), P28 (cancel an approval), P29 (values outside the allowed lists), S12 (identity lock) and S13 (administrator creation). P27 also covers administrators with open cases. All 48 checks of `database/10_test_cases.sql` pass. The linked evidence files come from this run. The table and figures below describe the original run of 2026-12-29.
+
 ## Acceptance result
 
 **PASS — all 160 executed cases passed on the disposable MySQL instance on 2026-12-29.** No failures or skips remained. This is evidence of the assertions tested, not a certification of exhaustive database correctness or web readiness.
@@ -64,7 +68,7 @@ The SQL fixtures roll back. The Python suite commits synthetic fixtures; a fresh
 ## Test corrections and coverage limitations
 
 - I01: corrected the security-procedure inventory regex. P12: duplicate offer correctly raises error 1062, with original offer, awards and history verified unchanged. S05: the invalid sort input fits VARCHAR(20) and reaches the intended procedure validation.
-- P03B and C04B: positive submissions use explicit session-clock simulation on a disposable server with `--sysdate-is-now`. Their reported workflow dates are 2027-06-15 and 2028-06-15 respectively. This preserves the annual March 15–August 15 constraints and uses independent role connections for the concurrent test. This is controlled-clock evidence, not a real-calendar production test. Outside the two cases no session clock is frozen; the server option still gives SYSDATE the statement-time semantics of NOW.
+- P03B, C04B and P03D: positive submissions use the session clock of a disposable server with `--sysdate-is-now`. Inside the annual window they use the actual date (2026-12-31 in the linked report); outside it they simulate January 15. P03D always simulates the twelve boundary dates. This preserves the annual October 15–August 15 constraints and uses independent role connections for the concurrent test. This is controlled-clock evidence, not a real-calendar production test. Outside these cases no session clock is frozen; the server option still gives SYSDATE the statement-time semantics of NOW.
 - The last-slot allocation race, duplicate submission, expiry, withdrawal, reset token, capacity reduction and transaction rollback assertions passed. The concurrency tests sample concurrent behavior, not every possible lock interleaving or exact deadline boundary.
 - Core scope is SQL 00–08, not the web adapter. Service authentication, authenticated actor binding, end-to-end password processing, TLS in deployment, email, file upload, performance and UI testing remain separate. Direct owner fixtures are not normal applicant/admin actions.
 - Earlier static review highlighted ERD/README inconsistencies and possible backend setup, identity digest/signature and admission-round adapter mismatches. These are historical review findings, not newly confirmed runtime defects; verify the current backend and documentation before integration.
