@@ -17,7 +17,10 @@ def catalog(db, staff):
     )
     periods = rows(
         db,
-        "SELECT AdmissionPeriodID id,AcademicYear name,OpeningDate AS `start`,ClosingDate AS `end`,Status status FROM admission_period ORDER BY AcademicYear",
+        """SELECT AdmissionPeriodID id,AcademicYear name,OpeningDate AS `start`,ClosingDate AS `end`,
+        CASE WHEN Status='Closed' OR CURRENT_DATE>ClosingDate THEN 'Closed'
+             WHEN CURRENT_DATE<OpeningDate THEN 'Planned' ELSE 'Open' END status
+        FROM admission_period ORDER BY AcademicYear""",
     )
     available = rows(
         db, "SELECT AdmissionPeriodID period,MajorID major FROM admission_period_major"

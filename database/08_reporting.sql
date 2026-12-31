@@ -6,7 +6,7 @@
 
 -- Optional filters. NULL includes all values. Examples refer to the group seed.
 -- Single annual admission period; capacity is shared within each college/intake.
-SET @period_id  = NULL;  -- 3 selects intake 2026-2027.
+SET @period_id  = NULL;  -- 4 selects intake 2027-2028, 3 selects 2026-2027.
 SET @college_id = NULL;  -- 2 selects Engineering and Computer Science.
 SET @major_id   = NULL;  -- 4 selects Computer Science. Does not restrict shared slots.
 SET @merit_id   = NULL;  -- NULL all, 0 no merit, positive = selected merit ID (offer cohorts only).

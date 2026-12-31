@@ -117,7 +117,7 @@ function offerDetails(a){
  const m=major(o.major),pending=o.status==='Issued'&&o.deadline>now();
  let actions='';
  if(admin()){
-   if(o.status==='Approved'&&a.status==='Interview')actions=`<form data-form="issue" class="foot"><small>Applicants have 14 days from issue to respond.</small>${submit('Issue offer')}</form>`;
+   if(o.status==='Approved'&&a.status==='Interview')actions=`<form data-form="issue" class="foot"><small>Applicants have 14 days from issue to respond.</small><div class="actions">${demo?'':button('Cancel approval','askCancelApproval','','btn danger')}${submit('Issue offer')}</div></form>`;
    if(o.status==='Accepted'&&!o.applied)actions='<div class="foot">'+button('Record scholarship','askApply','check','btn primary')+'</div>';
  }else if(pending)actions='<div class="foot">'+button('Decline','answer:Decline','','btn danger')+button('Accept offer','answer:Accept','check','btn primary')+'</div>';
  return `<div class="stack"><div class="between"><div><h2>${esc(m.name)}</h2><p>${esc(college(m.college).name)}</p></div>${badge(o.status)}</div>

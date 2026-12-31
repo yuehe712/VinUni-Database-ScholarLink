@@ -35,10 +35,16 @@ function catalogue(){
    if(school)content.push(titleOf(x.category),x.rate+'%',x.capacity);
    return tr([...content,badge(x.status),edit]);
  }
- const buttons=(slot?periodPicker():'')+(accounts?'':button('Add '+entityNames[key],'edit:'+key,'plus','btn primary'));
+ const buttons=(slot?periodPicker():'')+(accounts?(demo?'':button('Add administrator','addAdmin','plus','btn primary')):button('Add '+entityNames[key],'edit:'+key,'plus','btn primary'));
  const desc=slot?'Available = maximum − reserved − consumed. Only limited awards use slots.':school?'Manage merit tiers and encouragement awards. The default 35% subsidy needs no slot.':accounts?'Suspend or deactivate accounts while retaining previous decisions.':'';
  return heading(title,desc,buttons)+tabs+toolsBar(filtersHTML)+
  '<section class="card">'+pages(list,[...cols,...(slot?[]:['Status']),''],line)+'</section>';
+}
+function addAdminDialog(){
+ dialog('Add administrator',`<form data-form="createAdmin" class="stack"><p>New administrators sign in with this email and receive assigned applications.</p><div class="grid">
+ ${input('name','Full name','','text','required maxlength="120" autocomplete="off"')}${input('email','Email address','','email','required maxlength="255" autocomplete="off"')}
+ ${input('employee','Employee ID','','text','required maxlength="20" autocomplete="off"')}${input('password','Password (at least 12 characters)','','password','required minlength="12" maxlength="128" autocomplete="new-password"')}
+ </div><div class="foot">${button('Cancel','close')}${submit('Create account')}</div></form>`,true);
 }
 function editEntity(key,id,intake=period){
  const old=byId(entities(key,intake),id),x=old||{},isNew=!old;
@@ -54,7 +60,7 @@ function editEntity(key,id,intake=period){
  }
  if(key==='majors')content+=s('college','College',choices(db.colleges))+s('status','Status',['Active','Inactive']);
  if(key==='colleges')content+=f('code','Short code','required maxlength="12"')+s('status','Status',['Active','Inactive']);
- if(key==='periods')content+=s('status','Status',['Planned','Open','Closed'])+'<small>March 15 – August 15 of the first year. The year cannot be changed after creation.</small>'+scope('Available majors');
+ if(key==='periods')content+=s('status','Status',['Planned','Open','Closed'])+'<small>October 15 of the year before – August 15 of the first year. The intake opens and closes on these dates. Choose Closed to end it early. The year cannot be changed after creation.</small>'+scope('Available majors');
  if(key==='scholarships')content+=s('ruleCode','Scholarship rule',[
  ['PresidentsExcellence','President’s Excellence · 100%'],['ProvostsMerit','Provost’s Merit · 100%'],
  ['DeansDistinction','Dean’s Distinction · 80 / 90%'],['DisciplinesHonor','Discipline’s Honor · 50 / 60 / 70%'],

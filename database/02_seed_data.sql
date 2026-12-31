@@ -1,6 +1,7 @@
 -- ScholarLink synthetic seed data
 -- Snapshot: 2026-12-29 (Asia/Ho_Chi_Minh).
 -- Dataset: 1,500 applicants and 1,500 applications, including 10 current Waitlist outcomes in 2026-2027.
+-- Annual windows run October 15-August 15 (BR08).
 -- Waitlist cases replace 10 synthetic interview-failure decisions; no offers or terminal transitions.
 -- All document references are synthetic placeholders.
 -- Run after 01_schema.sql on an empty database, before installing triggers.
@@ -45,13 +46,14 @@ INSERT INTO `major` (MajorID, CollegeID, MajorName, Status) VALUES
 (9, 4, 'Psychology', 'Active'),
 (10, 4, 'Economics', 'Active');
 
--- admission_period 3 rows
+-- admission_period 4 rows
 INSERT INTO `admission_period` (AdmissionPeriodID, AcademicYear, OpeningDate, ClosingDate, Status) VALUES
-(1, '2024-2025', '2024-03-15', '2024-08-15', 'Closed'),
-(2, '2025-2026', '2025-03-15', '2025-08-15', 'Closed'),
-(3, '2026-2027', '2026-03-15', '2026-08-15', 'Closed');
+(1, '2024-2025', '2023-10-15', '2024-08-15', 'Closed'),
+(2, '2025-2026', '2024-10-15', '2025-08-15', 'Closed'),
+(3, '2026-2027', '2025-10-15', '2026-08-15', 'Closed'),
+(4, '2027-2028', '2026-10-15', '2027-08-15', 'Open');
 
--- admission_period_major 30 rows
+-- admission_period_major 40 rows
 INSERT INTO `admission_period_major` (AdmissionPeriodID, MajorID) VALUES
 (1, 1),
 (1, 2),
@@ -82,7 +84,17 @@ INSERT INTO `admission_period_major` (AdmissionPeriodID, MajorID) VALUES
 (3, 7),
 (3, 8),
 (3, 9),
-(3, 10);
+(3, 10),
+(4, 1),
+(4, 2),
+(4, 3),
+(4, 4),
+(4, 5),
+(4, 6),
+(4, 7),
+(4, 8),
+(4, 9),
+(4, 10);
 
 -- high_school 12 rows
 INSERT INTO `high_school` (HighSchoolID, SchoolName, Country, City, IsVinschool) VALUES

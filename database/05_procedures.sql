@@ -168,9 +168,10 @@ BEGIN
     IF NOT COALESCE((v_n BETWEEN 1 AND 2 AND v_primary=1 AND v_bad=0), FALSE) THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Check guardian ownership, primary guardian and details';
     END IF;
+    -- The dates open and close an intake. A stored Closed status is an early closure by staff.
     -- Lock intake before checking programme membership; catalogue edits lock the same parent.
     SELECT OpeningDate,ClosingDate INTO v_open,v_close FROM admission_period
-    WHERE AdmissionPeriodID=v_period AND Status='Open' FOR SHARE;
+    WHERE AdmissionPeriodID=v_period AND Status<>'Closed' FOR SHARE;
     IF v_open IS NULL OR v_close IS NULL THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Intake is not open';
     END IF;
@@ -801,6 +802,37 @@ BEGIN
     SELECT v_offer AS OfferID, LEAST(100,v_base+v_extra) AS ApprovedDiscountPercent;
 END$$
 
+-- BR11, BR19 | Withdraw an approval that has not been issued. The case returns to the scholarship decision.
+DROP PROCEDURE IF EXISTS sp_cancel_approval$$
+CREATE PROCEDURE sp_cancel_approval(IN p_actor INT, IN p_offer INT)
+MODIFIES SQL DATA SQL SECURITY DEFINER
+BEGIN
+    DECLARE v_actor,v_app,v_admin,v_approver INT;
+    DECLARE v_state,v_offer_status VARCHAR(24);
+    DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END;
+    SET SESSION time_zone='+07:00';
+    SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
+    START TRANSACTION;
+    SELECT ApplicationID INTO v_app FROM admission_offer WHERE OfferID=p_offer;
+    SELECT AssignedAdminID,Status INTO v_admin,v_state FROM application WHERE ApplicationID=v_app FOR UPDATE;
+    SELECT d.UserID INTO v_actor FROM administrator d JOIN `user` u USING(UserID)
+    WHERE d.UserID=p_actor AND u.Role='Administrator' AND u.AccountStatus='Active' FOR SHARE;
+    IF v_actor IS NULL THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Active administrator required'; END IF;
+    SELECT OfferStatus,ApprovedBy INTO v_offer_status,v_approver
+    FROM admission_offer WHERE OfferID=p_offer AND ApplicationID=v_app FOR UPDATE;
+    IF NOT COALESCE(p_actor=v_admin AND p_actor=v_approver AND v_state='Interview',FALSE) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Unauthorized application or invalid stage';
+    END IF;
+    IF NOT COALESCE(v_offer_status='Approved',FALSE) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Only an approval that has not been issued can be cancelled';
+    END IF;
+    DELETE FROM scholarship_award WHERE OfferID=p_offer;
+    DELETE FROM admission_offer WHERE OfferID=p_offer;
+    INSERT INTO security_event_log(UserID,EventType,EventResult,TargetResource,CreatedAt)
+    VALUES(p_actor,'OFFER_APPROVAL_CANCELLED','Success',CONCAT('Application:',v_app),UTC_TIMESTAMP());
+    COMMIT;
+END$$
+
 -- SP13 | BR11-12, BR19-24
 DROP PROCEDURE IF EXISTS sp_issue_offer$$
 CREATE PROCEDURE sp_issue_offer(
@@ -1188,6 +1220,20 @@ BEGIN
     END IF;
     IF p_op IN ('Create','Update','Save') AND NOT COALESCE(JSON_TYPE(p_data)='OBJECT',FALSE) THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Expected a JSON object';
+    END IF;
+    -- An invalid ENUM value raises error 1265 with a warning SQLSTATE, which skips the rollback handler.
+    -- Check these values before any write.
+    IF p_op IN ('Create','Update','Save') AND NOT COALESCE(CASE p_entity
+        WHEN 'profile_version' THEN JSON_UNQUOTE(JSON_EXTRACT(p_data,'$.Gender')) COLLATE utf8mb4_0900_ai_ci
+            IN ('null','Female','Male','Other','Undisclosed')
+        WHEN 'award_and_honor' THEN JSON_UNQUOTE(JSON_EXTRACT(p_data,'$.AwardLevel')) COLLATE utf8mb4_0900_ai_ci
+            IN ('null','School','District','Provincial','National','International')
+        WHEN 'standardized_test_result' THEN JSON_UNQUOTE(JSON_EXTRACT(p_data,'$.TestName')) COLLATE utf8mb4_0900_ai_ci
+            IN ('null','IELTS','TOEFL','SAT','ACT')
+        WHEN 'supporting_document' THEN JSON_UNQUOTE(JSON_EXTRACT(p_data,'$.DocumentType')) COLLATE utf8mb4_0900_ai_ci
+            IN ('null','Transcript','Certificate','TestScore','ActivityProof','IdentityDocument','CV')
+        END,TRUE) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Choose a value from the allowed list';
     END IF;
     SET v_result=p_row;
     IF p_entity='profile_version' THEN
@@ -1613,7 +1659,7 @@ BEGIN
        AND p_status IN ('Planned','Open','Closed'),FALSE) THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Invalid academic year or period status'; END IF;
     IF p_id IS NULL THEN
         INSERT INTO admission_period(AcademicYear,OpeningDate,ClosingDate,Status)
-        VALUES(p_year,CONCAT(LEFT(p_year,4),'-03-15'),CONCAT(LEFT(p_year,4),'-08-15'),p_status);
+        VALUES(p_year,CONCAT(CAST(LEFT(p_year,4) AS UNSIGNED)-1,'-10-15'),CONCAT(LEFT(p_year,4),'-08-15'),p_status);
         SET p_id=LAST_INSERT_ID();
     ELSE
         SELECT AcademicYear INTO v_old_year FROM admission_period WHERE AdmissionPeriodID=p_id FOR UPDATE;
@@ -1774,6 +1820,12 @@ BEGIN
     END IF;
     SELECT AccountStatus INTO v_old FROM `user` WHERE UserID=p_user FOR UPDATE;
     IF v_old IS NULL THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Account not found'; END IF;
+    -- Only the active assignee can act on a case, so open work must be finished or reassigned first.
+    IF p_status<>'Active' AND EXISTS(SELECT 1 FROM application a LEFT JOIN admission_offer o USING(ApplicationID)
+        WHERE a.AssignedAdminID=p_user AND (a.Status IN ('Submitted','UnderReview','Interview')
+          OR (o.OfferStatus='Accepted' AND o.DiscountAppliedAt IS NULL))) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Reassign or finish the open cases of this administrator first';
+    END IF;
     IF v_old<>p_status THEN
         UPDATE `user` SET AccountStatus=p_status WHERE UserID=p_user;
         IF p_status<>'Active' THEN DELETE FROM password_reset_token WHERE UserID=p_user AND UsedAt IS NULL; END IF;

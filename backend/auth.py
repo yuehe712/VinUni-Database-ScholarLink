@@ -211,7 +211,10 @@ class Auth:
                 return False
             need(operation == "login")
             pw = password(data.get("password"), 1)
-            allowed = bucket(db, "login:" + email, 5)
+            # NFR01: count attempts by account and by request origin. A success never resets the origin.
+            by_account = bucket(db, "login:" + email, 5)
+            by_origin = bucket(db, "login-ip:" + (request.remote_addr or "local"), 30)
+            allowed = by_account and by_origin
             u = one(
                 db,
                 "SELECT u.UserID AS id,u.AccountStatus AS status FROM user u WHERE u.Email=%s FOR SHARE",

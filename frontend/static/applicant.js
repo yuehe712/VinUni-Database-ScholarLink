@@ -30,7 +30,7 @@ function checklist(a){
 function portal(){
  const a=mine(),user=me.name.split(' ').pop();
  const title=!a?'Start your application':a.status==='Draft'?'Continue application':'View application';
- const desc=!a?(isOpen(current())?'Choose your majors and prepare your application.':'Submissions are closed for this intake. The annual window is March 15 – August 15 (Vietnam time).'):a.status==='Draft'?'Complete your profile and rank your preferred majors.':'Track your application and view your admission decision.';
+ const desc=!a?(isOpen(current())?'Choose your majors and prepare your application.':'Submissions are closed for this intake. The window is '+dateStr(current().start)+' – '+dateStr(current().end)+' (Vietnam time).'):a.status==='Draft'?'Complete your profile and rank your preferred majors.':'Track your application and view your admission decision.';
  const control=!a?button(title,'create','plus','btn primary',isOpen(current())?'':'disabled'):button(title,'go:application','file','btn primary');
  if(page==='overview')return `<div class="welcome"><div><small>UNDERGRADUATE ADMISSIONS  ·  ${esc(current().name)}</small><h1>Welcome, ${esc(user)}!</h1><p>${desc}</p>${control}</div>${campus()}</div>
  <div class="two">${a?.status==='Draft'?checklist(a):a?progressCard(a):block('Application','<div class="pad">'+empty('No application in this intake.')+'</div>')}
@@ -89,13 +89,15 @@ function addresses(p,f,a){
 function formPage(a){
  const p=a.profile, f=(k,t,type='text',attr='')=>input(k,t,p[k],type,attr);
  const repeat=(...args)=>repeating(p,...args);
+ // Submitted cases show this ID, so it cannot change in a later draft.
+ const locked=!!p.identityMask&&db.apps.some(x=>x.submitted);
  switch(part){
- case 0:return '<div class="grid">'+f('name','Account name','text','readonly')+f('preferred','Preferred name (optional)')+f('email','Account email','email','readonly')+f('phone','Phone number','tel')+selectField('gender','Gender',[['','Select…'],'Female','Male','Other','Undisclosed'],p.gender)+f('ethnicity','Ethnicity')+f('religion','Religion (optional)')+f('identity','Synthetic ID or passport'+(p.identityMask?' · saved '+p.identityMask:''),'password','maxlength="64" autocomplete="off" placeholder="Synthetic data only"')+'</div>'+addresses(p,f,a);
+ case 0:return '<div class="grid">'+f('name','Account name','text','readonly')+f('preferred','Preferred name (optional)')+f('email','Account email','email','readonly')+f('phone','Phone number','tel')+selectField('gender','Gender',[['','Select…'],'Female','Male','Other','Undisclosed'],p.gender)+f('ethnicity','Ethnicity')+f('religion','Religion (optional)')+f('identity','Synthetic ID or passport'+(locked?' (locked after submission)':'')+(p.identityMask?' · saved '+p.identityMask:''),'password','maxlength="64" autocomplete="off" placeholder="Synthetic data only"'+(locked?' disabled':''))+'</div>'+addresses(p,f,a);
  case 1:return repeat('guardians','Parents and guardians',(f,s,x)=>f('name','Full name')+f('relation','Relationship')+f('email','Email','email')+f('phone','Phone number','tel')+f('job','Job role')+s('employee','Vingroup employee',['No','Yes'])+(x.employee==='Yes'?f('company','Vingroup institution'):''),2,1);
  case 2:return '<div class="grid">'+f('school','High school')+f('country','Country')+f('city','City')+f('curriculum','Curriculum')+'</div>'+repeat('grades','Academic records',(f,s)=>s('grade','Grade',[9,10,11,12])+s('term','Semester',[1,2])+f('gpa','GPA','number','min="0" step=".01"')+f('scale','GPA scale','number','min=".01" max="99.99" step=".01"'),Infinity,1);
  case 3:return repeat('activities','Extracurricular activities',(f,s,x,path)=>f('name','Activity')+f('org','Organization')+f('role','Role')+f('start','Start date','date')+f('end','End date (optional)','date')+area(path('description'),'Description',x.description)+area(path('achievements'),'Achievements',x.achievements))+
  repeat('honors','Awards and honors',(f,s,x,path)=>f('name','Award name')+f('org','Issuer')+f('date','Date received','date')+s('level','Level',['School','District','Provincial','National','International'])+area(path('description'),'Significance',x.description))+
- repeat('tests','Test results and certifications',(f,s)=>f('name','Test or certification')+f('score','Score or level')+f('date','Obtained','date')+f('expiry','Expiry (optional)','date'));
+ repeat('tests','Test results',(f,s)=>s('name','Test',testNames)+f('score','Score or level')+f('date','Obtained','date')+f('expiry','Expiry (optional)','date'));
  case 4:return area('essay','Personal statement (optional)',p.essay,'id="essay" placeholder="Describe your achievements, long-term commitments and aspirations."')+'<small id="wordcount">'+words(p.essay)+' / 400 words</small>'+repeat('refs','References',(f)=>f('name','Full name')+f('org','Organization')+f('position','Position')+f('relation','Relationship')+f('email','Email','email')+f('phone','Phone (optional)','tel'));
  case 5:return docEditor(p);
  case 6:return prefsEditor(a);

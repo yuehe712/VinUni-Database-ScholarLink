@@ -142,7 +142,7 @@ def change_catalog(db, user, data):
             )
         fields = dict(
             AcademicYear=name,
-            OpeningDate=name[:4] + "-03-15",
+            OpeningDate=str(int(name[:4]) - 1) + "-10-15",
             ClosingDate=name[:4] + "-08-15",
             Status=enum(status, ["Planned", "Open", "Closed"]),
         )

@@ -36,6 +36,19 @@ BEGIN
     CALL sp_create_account(NULL,'Applicant',p_name,p_email,p_hash,NULL);
 END$$
 
+-- FR01, BR01 | Trusted authentication service only. p_actor comes from the signed-in administrator session.
+DROP PROCEDURE IF EXISTS sec_create_admin$$
+CREATE DEFINER='scholarlink_owner'@'localhost' PROCEDURE sec_create_admin(IN p_actor INT, IN p_name VARCHAR(120), IN p_email VARCHAR(255),
+    IN p_hash VARCHAR(255), IN p_employee VARCHAR(20))
+MODIFIES SQL DATA SQL SECURITY DEFINER
+BEGIN
+    CALL sp_create_account(p_actor,'Administrator',p_name,p_email,p_hash,p_employee);
+    INSERT INTO security_event_log(UserID,EventType,EventResult,TargetResource,CreatedAt)
+    SELECT p_actor,'ADMIN_ACCOUNT_CREATED','Success',CONCAT('User:',UserID),UTC_TIMESTAMP()
+    FROM `user` WHERE Email=TRIM(p_email);
+    COMMIT;
+END$$
+
 DROP PROCEDURE IF EXISTS sec_login_lookup$$
 CREATE DEFINER='scholarlink_owner'@'localhost' PROCEDURE sec_login_lookup(IN p_email VARCHAR(255))
 READS SQL DATA SQL SECURITY DEFINER
@@ -113,6 +126,12 @@ BEGIN
         WHERE ap.ApplicantID=v_owner AND ap.UserID=p_actor AND u.Role='Applicant'
           AND u.AccountStatus='Active' FOR UPDATE) THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Own active draft required';
+    END IF;
+    -- BR02, BR06: a submitted case shows this identity, so only the same number may be saved again.
+    IF EXISTS(SELECT 1 FROM applicant ap JOIN application a USING(ApplicantID)
+        WHERE ap.UserID=p_actor AND a.SubmittedAt IS NOT NULL
+          AND ap.IdentityNumberLookupHMAC IS NOT NULL AND ap.IdentityNumberLookupHMAC<>p_lookup) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='The ID number is locked after your first submission';
     END IF;
     UPDATE applicant SET IdentityNumberEncrypted=p_cipher,IdentityNumberIV=p_iv,
         IdentityNumberMAC=p_mac,IdentityNumberLookupHMAC=p_lookup WHERE UserID=p_actor;
@@ -336,7 +355,12 @@ BEGIN
     END IF;
     SELECT * FROM college;
     SELECT * FROM major WHERE p_role='Administrator' OR Status='Active';
-    SELECT * FROM admission_period;
+    -- Current state follows the Vietnam calendar date. Staff can close an intake early.
+    SELECT AdmissionPeriodID, AcademicYear, OpeningDate, ClosingDate,
+           CASE WHEN Status='Closed' OR DATE(UTC_TIMESTAMP()+INTERVAL 7 HOUR)>ClosingDate THEN 'Closed'
+                WHEN DATE(UTC_TIMESTAMP()+INTERVAL 7 HOUR)<OpeningDate THEN 'Planned'
+                ELSE 'Open' END AS Status
+    FROM admission_period;
     SELECT pm.* FROM admission_period_major pm JOIN major m USING(MajorID) WHERE p_role='Administrator' OR m.Status='Active';
     SELECT * FROM high_school;
     IF p_role='Administrator' THEN
@@ -378,6 +402,7 @@ GRANT EXECUTE ON PROCEDURE scholarlink.sec_admin_queue TO 'scholarlink_admin'@'l
 GRANT EXECUTE ON PROCEDURE scholarlink.sec_session_status TO 'scholarlink_admin'@'localhost';
 GRANT EXECUTE ON PROCEDURE scholarlink.sp_apply_discount TO 'scholarlink_admin'@'localhost';
 GRANT EXECUTE ON PROCEDURE scholarlink.sp_approve_offer TO 'scholarlink_admin'@'localhost';
+GRANT EXECUTE ON PROCEDURE scholarlink.sp_cancel_approval TO 'scholarlink_admin'@'localhost';
 GRANT EXECUTE ON PROCEDURE scholarlink.sp_issue_offer TO 'scholarlink_admin'@'localhost';
 GRANT EXECUTE ON PROCEDURE scholarlink.sp_record_interview_result TO 'scholarlink_admin'@'localhost';
 GRANT EXECUTE ON PROCEDURE scholarlink.sp_reject_application TO 'scholarlink_admin'@'localhost';
@@ -410,6 +435,7 @@ GRANT EXECUTE ON PROCEDURE scholarlink.sp_save_scholarship TO 'scholarlink_admin
 GRANT EXECUTE ON PROCEDURE scholarlink.sec_admin_search TO 'scholarlink_admin'@'localhost';
 GRANT EXECUTE ON PROCEDURE scholarlink.sec_admin_detail TO 'scholarlink_admin'@'localhost';
 GRANT EXECUTE ON PROCEDURE scholarlink.sec_admin_catalogue TO 'scholarlink_admin'@'localhost';
+GRANT EXECUTE ON PROCEDURE scholarlink.sec_create_admin TO 'scholarlink_auth'@'localhost';
 GRANT EXECUTE ON PROCEDURE scholarlink.sec_login_lookup TO 'scholarlink_auth'@'localhost';
 GRANT EXECUTE ON PROCEDURE scholarlink.sec_log_event TO 'scholarlink_auth'@'localhost';
 GRANT EXECUTE ON PROCEDURE scholarlink.sec_session_status TO 'scholarlink_auth'@'localhost';

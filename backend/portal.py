@@ -22,6 +22,8 @@ ADMIN = {
     "result",
     "approve",
     "issue",
+    "cancelApproval",
+    "createAdmin",
     "reassign",
     "apply",
     "entity",

@@ -53,7 +53,7 @@ WITH pending AS (
     UNION ALL SELECT 'Accepted',SUM(AcceptedOffers),239 FROM vw_acceptance_rate
     UNION ALL SELECT 'Acceptance percent',ROUND(100.0*SUM(AcceptedOffers)/NULLIF(SUM(TotalIssuedOffers),0),2),75.63
         FROM vw_acceptance_rate
-    UNION ALL SELECT 'Verification items',COUNT(*),232 FROM vw_verification_queue
+    UNION ALL SELECT 'Verification items',COUNT(*),372 FROM vw_verification_queue
     UNION ALL SELECT 'Distribution total',SUM(OfferCount),331 FROM vw_discount_distribution
     UNION ALL SELECT 'Users',COUNT(*),1520 FROM `user`
     UNION ALL SELECT 'Applicant identities',COUNT(*),1500 FROM applicant
@@ -75,7 +75,7 @@ WITH pending AS (
         WHERE DATE(a.SubmittedAt) NOT BETWEEN y.OpeningDate AND y.ClosingDate
     UNION ALL SELECT 'Rejections before failed interview',COUNT(*),0 FROM application_status_history h JOIN interview i USING(ApplicationID)
         WHERE h.NewStatus='Rejected' AND i.Outcome='Fail' AND h.ChangedAt<i.RecordedAt
-    UNION ALL SELECT 'Pending documents',COUNT(*),163 FROM vw_verification_queue WHERE ItemType='Document'
+    UNION ALL SELECT 'Pending documents',COUNT(*),303 FROM vw_verification_queue WHERE ItemType='Document'
     UNION ALL SELECT 'Pending references',COUNT(*),69 FROM vw_verification_queue WHERE ItemType='Reference'
     UNION ALL SELECT 'Distinct queue cases',COUNT(DISTINCT ApplicationID),70 FROM vw_verification_queue
     UNION ALL SELECT 'Duplicate queue keys',COUNT(*)-COUNT(DISTINCT ItemType,ItemID),0 FROM vw_verification_queue
@@ -89,7 +89,8 @@ WITH pending AS (
         WHERE NOT (OldStatus<=>PreviousStatus) OR (PreviousTime IS NULL AND NewStatus<>'Draft') OR PreviousTime>=ChangedAt
     UNION ALL SELECT 'Wrong final event',COUNT(*),0 FROM timeline t JOIN application a USING(ApplicationID)
         WHERE t.NextID IS NULL AND (t.NewStatus<>a.Status OR t.ChangedAt<>a.LastChangedAt OR t.ChangedBy<>a.LastChangedBy)
-    UNION ALL SELECT 'Issue after close in this fixture',COUNT(*),0 FROM admission_offer o JOIN application a USING(ApplicationID)
+    -- BR08 permits offers after closing.
+    UNION ALL SELECT 'Issue after close in this fixture',COUNT(*),23 FROM admission_offer o JOIN application a USING(ApplicationID)
         JOIN admission_period y USING(AdmissionPeriodID) WHERE DATE(o.IssuedAt)>y.ClosingDate
     UNION ALL SELECT 'Invalid offer timing',COUNT(*),0 FROM admission_offer
         WHERE RespondedAt<IssuedAt OR RespondedAt>ResponseDeadline OR ExpiredAt<ResponseDeadline OR DiscountAppliedAt<RespondedAt
@@ -132,9 +133,12 @@ FROM vw_discount_distribution WHERE DiscountCheckStatus='Valid'
 GROUP BY AcademicYear, ApprovedDiscountPercent ORDER BY AcademicYear, FrequencyRank;
 
 -- PART C: Stored Procedure Tests
+-- See tests P01-P29, TX01-TX03 and C01-C06 in tests/test_phase3.py.
 
 -- PART D: Trigger Tests
+-- See tests TR01-TR46 in tests/test_phase3.py.
 
 -- PART E: Security Tests
+-- See tests S01-S13 in tests/test_phase3.py.
 
 -- PART F: Transaction and Concurrency Tests

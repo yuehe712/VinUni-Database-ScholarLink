@@ -51,7 +51,7 @@ function go(key,status,restore=false){
 }
 function setSession(user){
  casePositions.clear();page='overview';catalogueTab='majors';
- me=user;draft=null;period=db.periods?.find(isOpen)?.id||db.periods?.at(-1)?.id;
+ me=user;draft=null;period=(db.periods?.find(isOpen)||db.periods?.filter(x=>x.status!=='Planned').at(-1)||db.periods?.at(-1))?.id;
  go(reporting()?'reports':admin()?'review':'overview');
 }
 async function reload(){
@@ -173,6 +173,9 @@ async function handle(action){
  }
  case 'advance':if(demo){await change('advance',{at:activeCase().when,id},'Practice clock advanced')}return;
  case 'askApply':confirmAction('Record scholarship?','This records the agreed '+activeCase().offer.rate+'% scholarship once. It does not transfer money.','apply','Record scholarship');return;
+ case 'askCancelApproval':confirmAction('Cancel this approval?','The approved terms are removed. You can then choose other terms or reject the application.','cancelApproval','Cancel approval',true);return;
+ case 'cancelApproval':await change('cancelApproval',{id,offer:activeCase().offer.id},'Approval cancelled');return;
+ case 'addAdmin':addAdminDialog();return;
  case 'apply':await change('apply',{id,offer:activeCase().offer.id});return;
  case 'expire':if(demo)await change('expire',{},'Overdue offers processed');return;
  case 'audit':filters={type:v};pageNum=1;render();return;
@@ -216,6 +219,7 @@ async function submitForm(form){
    if(v.item)await change('verify',{id,item:+v.item,type:v.type,decision:'Rejected',reason});
    else await change('reject',{id,reason});return;
  }
+ if(k==='createAdmin'){await change(k,v,'Administrator account created');return}
  if(k==='reassign'){await change(k,{id,newAdmin:+v.newAdmin},'Application reassigned');return}
  if(k==='schedule')await change(k,{id,when:v.when+':00'});
  if(k==='result')await change(k,{id,result:v.result});

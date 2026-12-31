@@ -28,11 +28,11 @@ CREATE TABLE `admission_period` (
     CONSTRAINT uq_admission_period_AcademicYear UNIQUE (AcademicYear),
     CONSTRAINT ck_admission_period_1 CHECK (ClosingDate >= OpeningDate),
     CONSTRAINT ck_admission_period_2 CHECK (AcademicYear REGEXP '^[0-9]{4}-[0-9]{4}$'),
-    CONSTRAINT ck_admission_period_3 CHECK (MONTH(OpeningDate)=3 AND DAYOFMONTH(OpeningDate)=15
+    CONSTRAINT ck_admission_period_3 CHECK (MONTH(OpeningDate)=10 AND DAYOFMONTH(OpeningDate)=15
         AND MONTH(ClosingDate)=8 AND DAYOFMONTH(ClosingDate)=15
-        AND YEAR(OpeningDate)=YEAR(ClosingDate)
-        AND YEAR(OpeningDate)=CAST(SUBSTRING(AcademicYear,1,4) AS UNSIGNED)
-        AND CAST(SUBSTRING(AcademicYear,6,4) AS UNSIGNED)=YEAR(OpeningDate)+1)
+        AND YEAR(ClosingDate)=YEAR(OpeningDate)+1
+        AND YEAR(ClosingDate)=CAST(SUBSTRING(AcademicYear,1,4) AS UNSIGNED)
+        AND CAST(SUBSTRING(AcademicYear,6,4) AS UNSIGNED)=YEAR(ClosingDate)+1)
 ) ENGINE=InnoDB;
 
 CREATE TABLE `admission_period_major` (

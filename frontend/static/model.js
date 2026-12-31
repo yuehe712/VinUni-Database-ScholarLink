@@ -26,9 +26,10 @@ function dateStr(s,time=false) {
   return d.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})+(time?' · '+pad(d.getHours())+':'+pad(d.getMinutes()):'');
 }
 function ensure(ok,msg) { if(!ok) throw Error(msg) }
+const testNames=['IELTS','TOEFL','SAT','ACT'];
 const statuses=['Submitted','UnderReview','Interview','Offered','Rejected','Withdrawn'];
 const demo=document.documentElement.dataset.mode==='demo';
-let db, me, period=3, page='overview', part=0, filters={}, focusID=null, drawerTab='', catalogueTab='majors', group='Monthly', pageNum=1;
+let db, me, period=null, page='overview', part=0, filters={}, focusID=null, drawerTab='', catalogueTab='majors', group='Monthly', pageNum=1;
 const reporting=()=>!!db?.reportsOnly;
 const admin=()=>me?.role==='Administrator';
 const current=()=>byId(db.periods,period);
@@ -41,7 +42,8 @@ const reviewStages=['Submitted','UnderReview'];
 const reviewCases=()=>admin()&&!reporting()?cohort().filter(a=>reviewStages.includes(a.status)):[];
 const mine=()=>db.apps.find(a=>a.owner===me.id && a.period===period);
 const now=()=>demo?db.clock:new Date(Date.now()+7*3600000).toISOString().slice(0,19);
-const isOpen=x=>x && (x.status==='Open'||x.status==='Active') && x.start<=now().slice(0,10) && x.end>=now().slice(0,10);
+// The server derives the intake status from its own calendar. Only the offline demo checks dates here.
+const isOpen=x=>x && (x.status==='Open'||x.status==='Active') && (!demo||x.start<=now().slice(0,10) && x.end>=now().slice(0,10));
 const isWindow=isOpen;
 const availableMajors=p=>db.majors.filter(m=>m.status==='Active' && college(m.college)?.status!=='Inactive' && p.majors.includes(m.id));
 const labelStatus=a=>a.status==='Interview'&&a.outcome?a.outcome:a.status;
@@ -59,7 +61,7 @@ function issues(a){
   if(!p.grades.length||p.grades.some(g=>!fieldsFilled(g,['grade','term','gpa','scale'])||!(+g.gpa>=0&&+g.gpa<=+g.scale&&+g.scale>0&&+g.scale<=99.99))||new Set(p.grades.map(g=>g.grade+'-'+g.term)).size!==p.grades.length)add(2,'Enter a valid GPA for each distinct grade and semester.');
   if(p.activities.some(x=>!fieldsFilled(x,['name','org','role','start'])||(x.end&&x.end<x.start)))add(3,'Check your activity details and dates.');
   if(p.honors.some(x=>!fieldsFilled(x,['name','org','date','level'])))add(3,'Complete your awards.');
-  if(p.tests.some(x=>!fieldsFilled(x,['name','score','date'])||(x.expiry&&x.expiry<x.date)))add(3,'Check test names, scores and expiry dates.');
+  if(p.tests.some(x=>!fieldsFilled(x,['name','score','date'])||!testNames.includes(x.name)||(x.expiry&&x.expiry<x.date)))add(3,'Choose IELTS, TOEFL, SAT or ACT, then check scores and expiry dates.');
   if(words(p.essay)>400)add(4,'Limit the optional personal statement to 400 words.');
   if(p.refs.some(x=>!fieldsFilled(x,['name','org','position','relation'])||!validEmail(x.email)))add(4,'Complete each referee’s details.');
   for(const [type,label] of [['IdentityDocument','identity document'],['CV','CV']])if(count(p.docs,d=>d.type===type)!==1)add(5,'Attach exactly one '+label+'.');

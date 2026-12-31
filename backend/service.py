@@ -5,12 +5,22 @@ import time
 from flask import send_file
 from backend.mysql_bridge import execute_workflow
 from . import catalog, profiles, queries
-from .auth import Auth
+from .auth import Auth, HASHER, email_address, password
 from .db import session_db, one, call, need, enum, ident, string, scalar
 
 
 def role(user):
     return "admin" if user["role"] == "Administrator" else "applicant"
+
+
+def new_admin(data):
+    """Validated fields of an administrator account. The password is hashed by the caller."""
+    return (
+        string(data.get("name"), 120),
+        email_address(data.get("email")),
+        string(data.get("employee"), 20),
+        password(data.get("password"), 12),
+    )
 
 
 def workflow_input(action, data):
@@ -145,6 +155,14 @@ class Service(Auth):
                     "CALL sp_set_account_status(%s,%s,%s)",
                     (user["id"], uid, status),
                 )
+        if action == "createAdmin":
+            name, email, employee, pw = new_admin(data)
+            with session_db(self.config, "auth") as db:
+                return call(
+                    db,
+                    "CALL sec_create_admin(%s,%s,%s,%s,%s)",
+                    (user["id"], name, email, HASHER.hash(pw), employee),
+                )
         if action == "copy":
             aid = ident(data["id"])
             with session_db(self.config, "applicant") as db:
@@ -177,14 +195,16 @@ class Service(Auth):
             workflow_input(action, data)
             if action == "create":
                 with session_db(self.config, "applicant") as db:
+                    active = one(
+                        db,
+                        "SELECT AdmissionPeriodID id FROM admission_period WHERE Status<>'Closed' AND CURRENT_DATE BETWEEN OpeningDate AND ClosingDate",
+                    )
+                    # Annual windows never overlap, so at most one intake accepts applications.
                     need(
-                        one(
-                            db,
-                            "SELECT AdmissionPeriodID FROM admission_period WHERE AdmissionPeriodID=%s AND Status='Open' AND CURRENT_DATE BETWEEN OpeningDate AND ClosingDate",
-                            (data["period"],),
-                        ),
+                        active and data.get("period", active["id"]) == active["id"],
                         "This intake is closed.",
                     )
+                    data["period"] = active["id"]
             if action == "submit":
                 with session_db(self.config, "applicant") as db:
                     profiles.prepare(db, user, data)
@@ -199,7 +219,7 @@ class Service(Auth):
                     if not x:
                         raise PermissionError()
                     args["preference_id"] = x["PreferenceID"]
-            if action in ("apply", "respond", "issue"):
+            if action in ("apply", "respond", "issue", "cancelApproval"):
                 with session_db(self.config, account) as db:
                     scope = (
                         "o.AssignedAdminID=%s"

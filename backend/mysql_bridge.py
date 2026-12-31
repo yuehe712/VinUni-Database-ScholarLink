@@ -182,6 +182,7 @@ def execute_workflow(cnx, user, action, data, *, preference_id=None, slot_key=No
         "result",
         "approve",
         "issue",
+        "cancelApproval",
         "reassign",
         "apply",
         "capacity",
@@ -206,11 +207,12 @@ def execute_workflow(cnx, user, action, data, *, preference_id=None, slot_key=No
                 data["max"],
             ],
         )
-    elif action in {"issue", "apply", "respond"}:
+    elif action in {"issue", "cancelApproval", "apply", "respond"}:
         args = [_id(data["offer"])]
         if action == "issue":
             procedure = "sp_issue_offer"
-
+        elif action == "cancelApproval":
+            procedure = "sp_cancel_approval"
         elif action == "apply":
             procedure = "sp_apply_discount"
         else:

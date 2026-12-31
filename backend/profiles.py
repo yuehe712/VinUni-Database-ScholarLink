@@ -49,6 +49,7 @@ GROUPS = {
     "refs": dict(name=120, org=150, position=100, relation=60, email=255, phone=20),
 }
 LINKS = {"ActivityProof": "activities", "Certificate": "honors", "TestScore": "tests"}
+TESTS = ["IELTS", "TOEFL", "SAT", "ACT"]
 TYPES = ["IdentityDocument", "CV", "Transcript", *LINKS]
 
 
@@ -178,6 +179,7 @@ def complete(value):
         )
     for x in p["tests"]:
         required(x, "name score date")
+        need(x["name"] in TESTS, "Choose IELTS, TOEFL, SAT or ACT as the test name.")
         d = check_date(x["date"])
         need(not x["expiry"] or check_date(x["expiry"]) >= d, "Invalid test expiry.")
     for kind in ("CV", "IdentityDocument"):
@@ -288,7 +290,7 @@ def prepare(db, user, data):
         db,
         """SELECT w.Revision,w.DraftData FROM web_case w
         JOIN application a USING(ApplicationID) JOIN admission_period r USING(AdmissionPeriodID)
-        WHERE w.ApplicationID=%s AND r.Status='Open' AND CURRENT_DATE BETWEEN r.OpeningDate AND r.ClosingDate""",
+        WHERE w.ApplicationID=%s AND r.Status<>'Closed' AND CURRENT_DATE BETWEEN r.OpeningDate AND r.ClosingDate""",
         (aid,),
     )
     need(meta and meta["DraftData"], "Save a draft in an open intake first.")
