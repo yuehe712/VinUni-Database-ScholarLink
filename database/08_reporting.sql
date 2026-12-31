@@ -138,20 +138,26 @@ buckets AS (
                EndDay
            ) AS LastDay
     FROM bucket_starts
+),
+totals AS (
+    -- Aggregate each bucket first. MySQL 8.0.22 returns wrong values when both steps share one SELECT.
+    SELECT b.Frequency, b.StartDay, b.LastDay,
+           COALESCE(SUM(d.Applications), 0) AS Applications,
+           COALESCE(SUM(d.Approvals), 0) AS OffersApproved,
+           COALESCE(SUM(d.Issued), 0) AS OffersIssued,
+           COALESCE(SUM(d.Accepted), 0) AS OffersAccepted
+    FROM buckets b
+    LEFT JOIN daily d ON d.ActivityDate BETWEEN b.StartDay AND b.LastDay
+    GROUP BY b.Frequency, b.StartDay, b.LastDay
 )
-SELECT b.Frequency, b.StartDay, b.LastDay,
-       COALESCE(SUM(d.Applications), 0) AS Applications,
-       SUM(COALESCE(SUM(d.Applications), 0)) OVER (
-           PARTITION BY b.Frequency ORDER BY b.StartDay ROWS UNBOUNDED PRECEDING
+SELECT Frequency, StartDay, LastDay, Applications,
+       SUM(Applications) OVER (
+           PARTITION BY Frequency ORDER BY StartDay ROWS UNBOUNDED PRECEDING
        ) AS RunningApplications,
-       COALESCE(SUM(d.Approvals), 0) AS OffersApproved,
-       COALESCE(SUM(d.Issued), 0) AS OffersIssued,
-       COALESCE(SUM(d.Accepted), 0) AS OffersAccepted,
-       ROUND(100.0 * SUM(d.Accepted) / NULLIF(SUM(d.Issued), 0), 2) AS AcceptancePct
-FROM buckets b
-LEFT JOIN daily d ON d.ActivityDate BETWEEN b.StartDay AND b.LastDay
-GROUP BY b.Frequency, b.StartDay, b.LastDay
-ORDER BY FIELD(b.Frequency, 'Daily', 'Weekly', 'Monthly', 'Annual'), b.StartDay;
+       OffersApproved, OffersIssued, OffersAccepted,
+       ROUND(100.0 * OffersAccepted / NULLIF(OffersIssued, 0), 2) AS AcceptancePct
+FROM totals
+ORDER BY FIELD(Frequency, 'Daily', 'Weekly', 'Monthly', 'Annual'), StartDay;
 
 -- 3. Current application status by college. Each submitted case occupies one state.
 -- Drafts are excluded. These counts describe the current queue, not historical transitions.
