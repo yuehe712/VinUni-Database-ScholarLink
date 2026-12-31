@@ -1,4 +1,4 @@
-=# ScholarLink
+
 
 ### University Admissions & Scholarship Management System
 
