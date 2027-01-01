@@ -2,29 +2,29 @@
 
 ## Acceptance result
 
-**PASS — all 160 executed cases passed on the disposable MySQL instance on 2027-01-01.** No failures or skips remained. This is evidence of the assertions tested, not a certification of exhaustive database correctness or web readiness.
+**PASS — all 161 executed cases passed on the disposable MySQL instance on 2027-01-01.** No failures or skips remained. This is evidence of the assertions tested, not a certification of exhaustive database correctness or web readiness.
 
 - Test harness revision: `30afceba8e57ce922a4c4b14595f94da3f7cd161`, updated on 2026-12-31 for the October 15–August 15 calendar.
 - Environment: MySQL 8.0.46, disposable server, Vietnam workflow timezone UTC+07:00, six distinct database role connections.
 - [SQL constraints and referential integrity execution evidence](phase3_constraints_run.md): 38/38 PASS.
-- [Python execution evidence](phase3_run.md): 122/122 PASS.
-- Execution evidence comes from a rerun on 2027-01-01, after 135 open seed cases moved from 2026-2027 to 2027-2028; it replaces the 2026-12-31 run. No database core files were modified by the test corrections.
+- [Python execution evidence](phase3_run.md): 123/123 PASS.
+- Execution evidence comes from a rerun on 2027-01-01, after 135 open seed cases moved from 2026-2027 to 2027-2028; it replaces the 2026-12-31 run. It includes the covering index and the histogram added to `03_indexes.sql` for Q4. No database core files were modified by the test corrections.
 
 | Test group | Executed | PASS | FAIL | SKIP |
 |---|---:|---:|---:|---:|
 | Installation and schema inventory | 5 | 5 | 0 | 0 |
 | Data constraints | 28 | 28 | 0 | 0 |
 | Referential integrity | 10 | 10 | 0 | 0 |
-| Stored procedure and workflow tests | 29 | 29 | 0 | 0 |
+| Stored procedure and workflow tests | 30 | 30 | 0 | 0 |
 | Additional business rule test | 1 | 1 | 0 | 0 |
 | Triggers (46 individual + 1 valid draft group) | 47 | 47 | 0 | 0 |
 | Views and reporting | 18 | 18 | 0 | 0 |
 | Security and RBAC | 11 | 11 | 0 | 0 |
 | Transaction integrity and rollback | 3 | 3 | 0 | 0 |
 | Concurrency | 8 | 8 | 0 | 0 |
-| **Total** | **160** | **160** | **0** | **0** |
+| **Total** | **161** | **161** | **0** | **0** |
 
-Inventory assertions verified 33 tables, 197 columns, 11 views (7 internal and 4 reporting), 50 stored procedures, 46 triggers and 12 explicit indexes. Seed assertions verified 1,500 applications, 4 periods, 316 issued offers and 239 accepted offers (75.63% acceptance rate).
+Inventory assertions verified 33 tables, 201 columns, 11 views (7 internal and 4 reporting), 51 stored procedures, 46 triggers and 13 explicit indexes. Seed assertions verified 1,500 applications, 4 periods, 316 issued offers and 239 accepted offers (75.63% acceptance rate).
 
 ## Reproduce the run
 

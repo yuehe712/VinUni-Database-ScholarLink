@@ -184,12 +184,13 @@ class Suite:
         digest=hmac.digest(keys["lookup"],val,"sha256")
         call(self.a,"sec_save_identity",u,app,cipher,iv,mac,digest)
         return val,iv,cipher,mac,digest
+    extra=()
     def filled(self,period=None,historical=False):
         u,app,email=self.draft(period,historical); self.bundle(u,app)
         self.x("UPDATE profile_version SET Gender='Female',PhoneNumber='000',CurrentCountry='Vietnam',PersonalEssay='Synthetic statement' WHERE ApplicationID=%s",app)
         g=self.insert("INSERT INTO guardian(ApplicantID,GuardianType) VALUES(%s,'Primary')",u)
         self.x("INSERT INTO guardian_version(ApplicationID,GuardianID,FullName,RelationshipType,PhoneNumber) VALUES(%s,%s,'Synthetic','Mother','000')",app,g)
-        call(self.a,"sp_set_preferences",u,app,json.dumps([self.major]))
+        call(self.a,"sp_set_preferences",u,app,json.dumps([self.major,*self.extra]))
         for kind in ("CV","IdentityDocument"):
             self.x("INSERT INTO supporting_document(ApplicationID,DocumentType,FileReference) VALUES(%s,%s,%s)",app,kind,f"phase3/{self.tag}/{app}/{kind}")
         return u,app,email
@@ -216,8 +217,12 @@ class Suite:
         self.x("UPDATE application SET Status='Interview',LastChangedBy=%s,LastChangedAt=SYSDATE() WHERE ApplicationID=%s",self.admin,app)
         call(self.d,"sp_record_interview_result",self.admin,app,"Pass")
         return u,app
+    def eligible(self,app):
+        pref=self.s("SELECT PreferenceID FROM application_preference WHERE ApplicationID=%s",app)
+        call(self.d,"sp_evaluate_preference",self.admin,app,pref,"Eligible","Synthetic reason")
     def approve(self,app,awards=()):
         pref=self.s("SELECT PreferenceID FROM application_preference WHERE ApplicationID=%s",app)
+        if self.s("SELECT EvaluationStatus FROM application_preference WHERE PreferenceID=%s",pref)=="Pending":self.eligible(app)
         return call(self.d,"sp_approve_offer",self.admin,app,pref,json.dumps(list(awards)),1)[0][0]["OfferID"]
     def status(self,app): return self.s("SELECT Status FROM application WHERE ApplicationID=%s",app)
     def offerstatus(self,offer): return self.s("SELECT OfferStatus FROM admission_offer WHERE OfferID=%s",offer)
@@ -311,15 +316,15 @@ class Suite:
     def commitments(self,slot):
         return self.s("SELECT COUNT(*) FROM award_slot l JOIN scholarship_award w USING(ScholarshipAwardID) JOIN admission_offer o USING(OfferID) WHERE SlotAllocationID=%s AND OfferStatus IN ('Issued','Accepted')",slot)
 
-@test("I01","NFR04,NFR09","information_schema","Object counts and names exactly match supplied core SQL","33 tables, 197 columns, 11 views, 50 procedures, 46 triggers, 12 explicit indexes")
+@test("I01","NFR04,NFR09","information_schema","Object counts and names exactly match supplied core SQL","33 tables, 201 columns, 11 views, 51 procedures, 46 triggers, 13 explicit indexes")
 def installation(s):
     for kind,sql,expected in [
         ("tables","SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='scholarlink' AND table_type='BASE TABLE'",33),
-        ("columns","SELECT COUNT(*) FROM information_schema.columns c JOIN information_schema.tables t USING(table_schema,table_name) WHERE c.table_schema='scholarlink' AND t.table_type='BASE TABLE'",197),
+        ("columns","SELECT COUNT(*) FROM information_schema.columns c JOIN information_schema.tables t USING(table_schema,table_name) WHERE c.table_schema='scholarlink' AND t.table_type='BASE TABLE'",201),
         ("views","SELECT COUNT(*) FROM information_schema.views WHERE table_schema='scholarlink'",11),
-        ("routines","SELECT COUNT(*) FROM information_schema.routines WHERE routine_schema='scholarlink' AND routine_type='PROCEDURE'",50),
+        ("routines","SELECT COUNT(*) FROM information_schema.routines WHERE routine_schema='scholarlink' AND routine_type='PROCEDURE'",51),
         ("triggers","SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema='scholarlink'",46),
-        ("indexes","SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='scholarlink' AND index_name LIKE 'idx\\_%'",12)]:
+        ("indexes","SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema='scholarlink' AND index_name LIKE 'idx\\_%'",13)]:
         actual=s.s(sql);equal(actual,expected,f"{kind} count: expected {expected}, found {actual}")
     for file,pattern,sql,column in [
         ("01_schema.sql",r"CREATE TABLE `?([a-z_]+)","SELECT TABLE_NAME FROM information_schema.tables WHERE table_schema='scholarlink' AND table_type='BASE TABLE'","TABLE_NAME"),
@@ -567,7 +572,7 @@ def slot_capacity(s):
     denied(lambda:call(s.d,"sp_set_slot_capacity",s.admin,s.college,sid,s.period,0));equal(s.commitments(slot),1)
 @test("P12","BR13-20,BR24","sp_approve_offer","Unconfirmed, invalid component, duplicate merit and fallback approval","No partial offer on failure; one 35% approval without reservation")
 def approval(s):
-    _,a=s.passed();p=s.s("SELECT PreferenceID FROM application_preference WHERE ApplicationID=%s",a)
+    _,a=s.passed();s.eligible(a);p=s.s("SELECT PreferenceID FROM application_preference WHERE ApplicationID=%s",a)
     denied(lambda:call(s.d,"sp_approve_offer",s.admin,a,p,"[]",0))
     denied(lambda:call(s.d,"sp_approve_offer",s.admin,a,p,"[2147483647]",1))
     equal(s.s("SELECT COUNT(*) FROM admission_offer WHERE ApplicationID=%s",a),0)
@@ -582,6 +587,30 @@ def approval(s):
     equal(s.q("SELECT * FROM scholarship_award WHERE OfferID=%s",o),awards)
     equal(s.q("SELECT * FROM application_status_history WHERE ApplicationID=%s",a),history)
     equal(s.status(a),state)
+@test("P12A","BR20","sp_evaluate_preference","Evaluate ranked preferences out of order, by another administrator, twice, and until all are ineligible","Strict rank order; final decisions; only the eligible preference can be approved; all ineligible rejects the application")
+def sequential_preferences(s):
+    s.extra=(s.s("SELECT MIN(MajorID) FROM major WHERE MajorID<>%s AND Status='Active'",s.major),)
+    try:cases=[s.passed()[1] for _ in range(2)]
+    finally:s.extra=()
+    def decide(a,p,d,actor=None,reason="Synthetic reason"):return call(s.d,"sp_evaluate_preference",actor or s.admin,a,p,d,reason)
+    def ranked(a):return [r["PreferenceID"] for r in s.q("SELECT PreferenceID FROM application_preference WHERE ApplicationID=%s ORDER BY PreferenceRank",a)]
+    a,b=cases;p1,p2=ranked(a)
+    denied(lambda:call(s.d,"sp_approve_offer",s.admin,a,p1,"[]",1),message="first eligible")
+    denied(lambda:decide(a,p2,"Eligible"),message="higher-ranked")
+    denied(lambda:decide(a,p1,"Eligible",s.other));denied(lambda:decide(a,p1,"Maybe"));denied(lambda:decide(a,p1,"Ineligible",reason=" "))
+    decide(a,p1,"Ineligible");denied(lambda:decide(a,p1,"Eligible"),message="already recorded")
+    denied(lambda:call(s.d,"sp_approve_offer",s.admin,a,p1,"[]",1))
+    # Even the owner cannot rewrite a decision or a submitted rank.
+    denied(lambda:s.x("UPDATE application_preference SET EvaluationStatus='Eligible' WHERE PreferenceID=%s",p1))
+    denied(lambda:s.x("UPDATE application_preference SET PreferenceRank=3 WHERE PreferenceID=%s",p2))
+    equal(decide(a,p2,"Eligible")[0][0]["ApplicationStatus"],"Interview")
+    o=call(s.d,"sp_approve_offer",s.admin,a,p2,"[]",1)[0][0]["OfferID"]
+    call(s.d,"sp_cancel_approval",s.admin,o)
+    o=call(s.d,"sp_approve_offer",s.admin,a,p2,"[]",1)[0][0]["OfferID"]
+    call(s.d,"sp_issue_offer",s.admin,o);equal(s.status(a),"Offered")
+    p1,p2=ranked(b);decide(b,p1,"Ineligible")
+    equal(decide(b,p2,"Ineligible")[0][0]["ApplicationStatus"],"Rejected");equal(s.status(b),"Rejected")
+    c=s.passed()[1];s.eligible(c);equal(s.s("SELECT EvaluatedBy FROM application_preference WHERE ApplicationID=%s",c),s.admin)
 @test("P13","BR20-24","sp_issue_offer","Wrong actor, insufficient slot, then successful issue","No partial allocation; deadline exactly 14 days; status Offered")
 def issue(s):
     sid,slot=s.limited(0);_,a=s.passed();o=s.approve(a,[sid])
@@ -891,7 +920,7 @@ def tr46(s):
 # Transaction tests and synchronized independent-connection races.
 @test("TX01","BR18,BR24,NFR05","sp_approve_offer","First valid award then invalid second component","No offer or award survives failed transaction")
 def rollback_approval(s):
-    sid,_=s.limited(1);_,a=s.passed();pref=s.s("SELECT PreferenceID FROM application_preference WHERE ApplicationID=%s",a)
+    sid,_=s.limited(1);_,a=s.passed();s.eligible(a);pref=s.s("SELECT PreferenceID FROM application_preference WHERE ApplicationID=%s",a)
     n=s.s("SELECT COUNT(*) FROM scholarship_award")
     denied(lambda:call(s.d,"sp_approve_offer",s.admin,a,pref,json.dumps([sid,2147483647]),1))
     equal(s.s("SELECT COUNT(*) FROM admission_offer WHERE ApplicationID=%s",a),0)
@@ -918,7 +947,7 @@ def stacking(s):
     m2=call(s.d,"sp_save_scholarship",s.admin,None,"P3 merit B "+s.tag,"ProvostsMerit",100,"AllMajors","Synthetic","Unlimited","Active","[]")[0][0]["ScholarshipID"]
     e1=call(s.d,"sp_save_scholarship",s.admin,None,"P3 encouragement A "+s.tag,"VinschoolVinUni",5,"AllMajors","Synthetic","Unlimited","Active","[]")[0][0]["ScholarshipID"]
     e2=call(s.d,"sp_save_scholarship",s.admin,None,"P3 encouragement B "+s.tag,"VinschoolVinUni",5,"AllMajors","Synthetic","Unlimited","Active","[]")[0][0]["ScholarshipID"]
-    _,a=s.passed();p=s.s("SELECT PreferenceID FROM application_preference WHERE ApplicationID=%s",a)
+    _,a=s.passed();s.eligible(a);p=s.s("SELECT PreferenceID FROM application_preference WHERE ApplicationID=%s",a)
     for ids in ([m1,m2],[e1,e2]):
         denied(lambda:call(s.d,"sp_approve_offer",s.admin,a,p,json.dumps(ids),1));equal(s.s("SELECT COUNT(*) FROM admission_offer WHERE ApplicationID=%s",a),0)
     o=s.approve(a,[m1,e1]);equal(s.s("SELECT ApprovedDiscountPercent FROM admission_offer WHERE OfferID=%s",o),100)
@@ -963,7 +992,7 @@ def race_submit(s):
         equal(s.s("SELECT COUNT(*) FROM application_status_history WHERE ApplicationID=%s AND NewStatus='Submitted'",a),1)
 @test("C05","BR12,BR19,BR24","sp_reassign_application;sp_approve_offer","Race reassignment and approval after final Pass","Reassignment denied; original actor approves")
 def race_reassign(s):
-    _,a=s.passed();p=s.s("SELECT PreferenceID FROM application_preference WHERE ApplicationID=%s",a)
+    _,a=s.passed();s.eligible(a);p=s.s("SELECT PreferenceID FROM application_preference WHERE ApplicationID=%s",a)
     codes=s.race([("admin","sp_reassign_application",(s.admin,a,s.other)),("admin","sp_approve_offer",(s.admin,a,p,"[]",1))])
     equal(codes,[1644,0]);equal(s.s("SELECT AssignedAdminID FROM application WHERE ApplicationID=%s",a),s.admin)
     equal(s.s("SELECT ApprovedBy FROM admission_offer WHERE ApplicationID=%s",a),s.admin)
@@ -991,7 +1020,7 @@ def column_definitions(s):
         for col,typ,tail in re.findall(r"^    `?(\w+)`? ((?:INT|BIGINT|VARCHAR|CHAR|ENUM|TINYINT|TEXT|DATETIME|DATE|DECIMAL|VARBINARY|BINARY)(?:\([^\n]*?\))?)([^\n]*)$",body,re.M):
             expected[name,col]=(typ.split("(")[0].lower(), "NO" if "NOT NULL" in tail or "PRIMARY KEY" in tail else "YES")
     actual={(r["TABLE_NAME"],r["COLUMN_NAME"]):(r["DATA_TYPE"],r["IS_NULLABLE"]) for r in s.q("SELECT c.TABLE_NAME,c.COLUMN_NAME,c.DATA_TYPE,c.IS_NULLABLE FROM information_schema.columns c JOIN information_schema.tables t USING(TABLE_SCHEMA,TABLE_NAME) WHERE c.TABLE_SCHEMA='scholarlink' AND t.TABLE_TYPE='BASE TABLE'")}
-    equal(len(expected),197,"source parser column count")
+    equal(len(expected),201,"source parser column count")
     equal(actual,expected,"installed attribute names/types/nullability differ")
     expected_checks=set(re.findall(r"CONSTRAINT (\w+) CHECK",ddl))
     actual_checks={r["CONSTRAINT_NAME"] for r in s.q("SELECT CONSTRAINT_NAME FROM information_schema.table_constraints WHERE TABLE_SCHEMA='scholarlink' AND CONSTRAINT_TYPE='CHECK'")}
@@ -1011,7 +1040,7 @@ def every_fk(s):
 
 @test("BR01X","BR15,BR17-19","sp_approve_offer","WomenInTech must match selected major and gender; VingroupFamily requires qualifying parent","Wrong scope and parent denied; verified manual Vinschool attestation permitted in TX02")
 def eligibility(s):
-    _,a=s.passed();pref=s.s("SELECT PreferenceID FROM application_preference WHERE ApplicationID=%s",a)
+    _,a=s.passed();s.eligible(a);pref=s.s("SELECT PreferenceID FROM application_preference WHERE ApplicationID=%s",a)
     other=s.s("SELECT MIN(MajorID) FROM major WHERE MajorID<>%s AND Status='Active'",s.major)
     wit=call(s.d,"sp_save_scholarship",s.admin,None,"P3 WIT "+s.tag,"WomenInTech",5,"SelectedMajors","Synthetic","Unlimited","Active",json.dumps([other]))[0][0]["ScholarshipID"]
     family=call(s.d,"sp_save_scholarship",s.admin,None,"P3 Family "+s.tag,"VingroupFamily",5,"AllMajors","Synthetic","Unlimited","Active","[]")[0][0]["ScholarshipID"]

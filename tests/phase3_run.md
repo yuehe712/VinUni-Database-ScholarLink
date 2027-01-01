@@ -6,7 +6,7 @@ This report records only actual execution. See test_results.md for static review
 
 | Test ID | BR/FR/NFR | Database object | Test scenario | Expected result | Actual result | Status |
 |---|---|---|---|---|---|---|
-| I01 | NFR04,NFR09 | information_schema | Object counts and names exactly match supplied core SQL | 33 tables, 197 columns, 11 views, 50 procedures, 46 triggers, 12 explicit indexes | All coded assertions passed | PASS |
+| I01 | NFR04,NFR09 | information_schema | Object counts and names exactly match supplied core SQL | 33 tables, 201 columns, 11 views, 51 procedures, 46 triggers, 13 explicit indexes | All coded assertions passed | PASS |
 | I02 | BR08,BR11,BR22,BR28,NFR09 | seed | Independent counts and acceptance rate | 1500 apps, 4 periods, 10 waitlists, 316 issued, 239 accepted, 15 approved, 75.63% | All coded assertions passed | PASS |
 | I03 | NFR02,NFR04 | security/engines | Check engine, definer/invoker and six actual identities | All tables InnoDB; views/procedures use intended security; role accounts distinct | All coded assertions passed | PASS |
 | I05 | NFR04,NFR09 | 01_schema.sql;information_schema.columns | Compare all physical columns, types, nullability, CHECK constraints | Installed column definitions and named CHECK inventory match source | All coded assertions passed | PASS |
@@ -43,6 +43,7 @@ This report records only actual execution. See test_results.md for static review
 | P10 | BR11,BR12 | sp_record_interview_result | Two existing Waitlist cases transition to Pass and Fail | Same interview IDs; failure rejects; repeat denied | All coded assertions passed | PASS |
 | P11 | BR21,BR23,BR24 | sp_set_slot_capacity | Capacity creation, zero, negative and below commitments | Nonnegative capacity and no reduction below commitments | All coded assertions passed | PASS |
 | P12 | BR13-20,BR24 | sp_approve_offer | Unconfirmed, invalid component, duplicate merit and fallback approval | No partial offer on failure; one 35% approval without reservation | All coded assertions passed | PASS |
+| P12A | BR20 | sp_evaluate_preference | Evaluate ranked preferences out of order, by another administrator, twice, and until all are ineligible | Strict rank order; final decisions; only the eligible preference can be approved; all ineligible rejects the application | All coded assertions passed | PASS |
 | P13 | BR20-24 | sp_issue_offer | Wrong actor, insufficient slot, then successful issue | No partial allocation; deadline exactly 14 days; status Offered | All coded assertions passed | PASS |
 | P14 | BR22,BR23 | sp_respond_to_offer | Accept and decline limited awards; unauthorized/repeat responses | Accept consumes; decline releases; exactly one response | All coded assertions passed | PASS |
 | P15 | BR22-24 | sp_expire_offers | Expired deadline denies response and worker expires, repeat safe | Expired with timestamp; reservation released | All coded assertions passed | PASS |
@@ -129,6 +130,6 @@ This report records only actual execution. See test_results.md for static review
 | BR01X | BR15,BR17-19 | sp_approve_offer | WomenInTech must match selected major and gender; VingroupFamily requires qualifying parent | Wrong scope and parent denied; verified manual Vinschool attestation permitted in TX02 | All coded assertions passed | PASS |
 | TRP01 | BR02-06,BR27 | draft profile/evidence triggers TR05-43 | Exercise allowed draft insert/update/delete for every protected table and all four links | All valid draft operations succeed; rollback restores no draft child items | All coded assertions passed | PASS |
 
-Summary: PASS: 122
+Summary: PASS: 123
 
 Readiness: Executed Python assertions passed; review SQL constraint results and listed backend/coverage gaps separately.
