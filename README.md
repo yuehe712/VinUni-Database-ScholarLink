@@ -108,6 +108,18 @@ The database implementation incorporates:
 
 The additional [08_portal.sql](backend/08_portal.sql) script provides database extensions required by the web application. It is independent of `08_reporting.sql` and is executed automatically during local web application setup.
 
+To run the web application, start MySQL 8.0.23 or later, then run `bash backend/start.command` from the repository root. The 2026-2027 and 2027-2028 intakes both contain sample applications.
+
+Password reset emails are optional. To send them through Gmail, turn on 2-Step Verification for the sending account, create an [app password](https://myaccount.google.com/apppasswords), then create `backend/.private/smtp.env` after the first start and restart the application. Git ignores this file. Never commit it.
+
+```
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_USER=your-address@gmail.com
+SMTP_FROM=ScholarLink <your-address@gmail.com>
+SMTP_PASSWORD=your-app-password
+```
+
 To update an existing database, back it up and run `python -m backend.migrate_admission_periods` (add `--database scholarlink` for the group SQL installation).
 
 ## 6. Sample Dataset
