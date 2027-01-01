@@ -1,4 +1,4 @@
-"""The admission UI only exposes up to the final four characters of a synthetic ID."""
+"""Applicants see their own saved ID. Administrators see up to its final four characters."""
 
 import hmac
 import secrets
@@ -16,7 +16,7 @@ def tag(config, uid, iv, cipher):
 def save_identity(db, config, user, aid, value):
     need(isinstance(value, str) and "\0" not in value)
     value = value.strip().upper().encode("utf-8")
-    need(1 <= len(value) <= 64, "Use a synthetic ID of 1–64 bytes.")
+    need(1 <= len(value) <= 64, "The identification ID must fit within 64 bytes.")
     lookup = hmac.digest(bytes.fromhex(config["lookup"]), value, "sha256")
     iv = secrets.token_bytes(16)
     write(db, "SET SESSION block_encryption_mode='aes-256-cbc'")
@@ -27,17 +27,23 @@ def save_identity(db, config, user, aid, value):
             (value, config["aes"], iv),
         )["encrypted"]
     )
-    call(
-        db,
-        "CALL sec_save_identity(%s,%s,%s,%s,%s,%s)",
-        (user["id"], aid, cipher, iv, tag(config, user["id"], iv, cipher), lookup),
-    )
+    import mysql.connector
+
+    try:
+        call(
+            db,
+            "CALL sec_save_identity(%s,%s,%s,%s,%s,%s)",
+            (user["id"], aid, cipher, iv, tag(config, user["id"], iv, cipher), lookup),
+        )
+    except mysql.connector.Error as exc:
+        need(exc.errno != 1062, "This identification ID is already registered.")
+        raise
     if has_request_context():
         with session_db(config, "auth") as log:
             audit(log, user["id"], "IDENTITY_WRITE", True, "Identity:" + str(aid))
 
 
-def read_mask(db, config, user, aid):
+def read_identity(db, config, user, aid):
     proc = (
         "sec_admin_identity"
         if user["role"] == "Administrator"
@@ -58,12 +64,15 @@ def read_mask(db, config, user, aid):
     write(db, "SET SESSION block_encryption_mode='aes-256-cbc'")
     result = one(
         db,
-        "SELECT AES_DECRYPT(%s,UNHEX(%s),%s) AS tail",
+        "SELECT AES_DECRYPT(%s,UNHEX(%s),%s) AS plain",
         (cipher, config["aes"], iv),
     )
-    need(result["tail"], "Could not verify identity.")
+    need(result["plain"], "Could not verify identity.")
     if has_request_context():
         with session_db(config, "auth") as log:
             audit(log, user["id"], "IDENTITY_READ", True, "Identity:" + str(aid))
-    text = bytes(result["tail"]).decode("utf-8")
-    return "••••••••" + (text[-4:] if len(text) > 4 else "")
+    return bytes(result["plain"]).decode("utf-8")
+
+
+def mask(text):
+    return text and "••••••••" + (text[-4:] if len(text) > 4 else "")

@@ -3,12 +3,24 @@
 import os
 from flask import Flask, jsonify
 from werkzeug.exceptions import HTTPException
-from backend.db import settings
+from backend.db import CONFIG, settings
 from backend.service import Service
 from backend.portal import portal
 
 
+def load_mail_settings(path=None):
+    """Read SMTP_* lines from backend/.private/smtp.env. Variables that are already set win."""
+    path = path or CONFIG.parent / "smtp.env"
+    if not path.is_file():
+        return
+    for line in path.read_text(encoding="utf-8-sig").splitlines():
+        name, found, value = line.partition("=")
+        if found and name.strip().startswith("SMTP_"):
+            os.environ.setdefault(name.strip(), value.strip().strip("\"'"))
+
+
 def create_app(config=None, service=None, *, upload_mb=5):
+    load_mail_settings()
     config = config or settings()
     app = Flask(__name__, static_folder=None)
     app.config.update(
@@ -41,7 +53,7 @@ def create_app(config=None, service=None, *, upload_mb=5):
         if code in (1062, 1451, 1452, 3819, 1406, 1264, 1265):
             return (
                 jsonify(
-                    message="A duplicate, invalid or referenced record prevented this change."
+                    message="This record already exists, is not valid or is used by other data, so nothing was changed."
                 ),
                 409,
             )
@@ -58,9 +70,9 @@ def create_app(config=None, service=None, *, upload_mb=5):
 
 
 if __name__ == "__main__":
+    app = create_app()
     if not (os.getenv("SMTP_HOST") and os.getenv("SMTP_FROM")):
         print("SMTP not configured. Email recovery is disabled.")
-    app = create_app()
     print("ScholarLink  →  http://127.0.0.1:5080/")
     print("Administrator: admin@scholarlink.test")
     app.run(host="127.0.0.1", port=5080, debug=False, use_reloader=False)

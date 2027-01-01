@@ -162,6 +162,11 @@ def portal(service, *, reports_only=False, upload_mb=5):
                 return jsonify(message=f"Choose a file up to {upload_mb} MB."), 413
             return jsonify(key=service.upload(user, case_id, file))
 
+        @bp.get("/api/applications/<int:case_id>/documents/<key>")
+        def own_file(case_id, key):
+            user = require_user({"Applicant"})
+            return service.own_file(user, case_id, key)
+
         @bp.get("/api/cases/<int:case_id>/files/<int:item>")
         def attachment(case_id, item):
             user = require_user({"Administrator"})

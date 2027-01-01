@@ -2,8 +2,8 @@
 
 import json
 from .db import rows, one, ident
-from .identity import read_mask
-from .profiles import blank
+from .identity import mask, read_identity
+from .profiles import blank, reopen_tests
 
 
 def catalog(db, staff):
@@ -121,9 +121,11 @@ def get_profile(db, config, user, a, *, read_only=False):
           FROM award_and_honor WHERE ApplicationID=%s ORDER BY AwardID"""
         )
         p["tests"] = query(
-            """SELECT TestName name,ScoreOrLevel score,ObtainedDate AS `date`,ExpirationDate expiry
+            """SELECT TestName name,ScoreOrLevel score,ScoreScale scale,ObtainedDate AS `date`,ExpirationDate expiry
           FROM standardized_test_result WHERE ApplicationID=%s ORDER BY TestResultID"""
         )
+        for x in p["tests"]:
+            x["scale"] = f"{x['scale'].normalize():f}" if x["scale"] else ""
         refs = query(
             """SELECT r.ReferenceID id,r.FullName name,r.Organization org,r.Position AS `position`,
           r.Relationship relation,r.Email email,r.PhoneNumber phone,r.VerificationStatus status,r.VerifiedAt AS `at`,
@@ -135,9 +137,9 @@ def get_profile(db, config, user, a, *, read_only=False):
             for x in refs
         ]
         docs = query(
-            """SELECT d.DocumentID id, d.DocumentType AS `type`,
+            """SELECT d.DocumentID id, d.DocumentType AS `type`,d.OtherTypeName AS other,
           COALESCE(f.OriginalName,SUBSTRING_INDEX(d.FileReference,'/',-1)) name,
-          f.FileKey IS NOT NULL AS downloadable,d.VerificationStatus status,d.VerifiedAt AS `at`,
+          f.FileKey IS NOT NULL AS downloadable,f.FileKey fileKey,d.VerificationStatus status,d.VerifiedAt AS `at`,
           u.FullName AS `by`,d.RejectionReason reason FROM supporting_document d LEFT JOIN user u ON u.UserID=d.VerifiedBy
           LEFT JOIN web_file f ON f.ApplicationID=d.ApplicationID AND f.FileKey=d.FileReference
           WHERE d.ApplicationID=%s ORDER BY d.DocumentID"""
@@ -172,7 +174,11 @@ def get_profile(db, config, user, a, *, read_only=False):
                         by_doc[link["DocumentID"]].setdefault("related", []).append(
                             link["label"]
                         )
-        p["docs"] = [dict(name=d["name"], type=d["type"]) for d in docs]
+        p["docs"] = [dict(name=d["name"], type=d["type"], other=d["other"]) for d in docs]
+        for shown, d in zip(p["docs"], docs):
+            key = d.pop("fileKey")
+            if key and user["role"] == "Applicant":
+                shown["key"] = key
         if user["role"] == "Administrator" and not read_only:
             a["evidence"] = docs + [
                 dict(
@@ -193,9 +199,13 @@ def get_profile(db, config, user, a, *, read_only=False):
                     p[k] = v
             # The imported fixtures have metadata only. Draft users must supply actual files.
             p["docs"] = []
+            reopen_tests(p)
             p = {k: ("" if v is None else v) for k, v in p.items()}
     if not read_only:
-        p["identityMask"] = read_mask(db, config, user, aid)
+        text = read_identity(db, config, user, aid)
+        p["identityMask"] = mask(text)
+        if user["role"] == "Applicant":
+            p["identity"] = text
     a["profile"] = p
     if a["status"] == "Draft":
         a.update(

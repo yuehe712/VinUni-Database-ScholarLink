@@ -101,10 +101,19 @@ def mail_link(address, token):
         ) as server:
             server.starttls(context=ssl.create_default_context())
             if os.getenv("SMTP_USER"):
-                server.login(os.environ["SMTP_USER"], os.environ["SMTP_PASSWORD"])
+                secret = os.environ["SMTP_PASSWORD"]
+                if host == "smtp.gmail.com":
+                    # Google shows app passwords in groups of four. The spaces are not part of them.
+                    secret = "".join(secret.split())
+                server.login(os.environ["SMTP_USER"], secret)
             server.send_message(m)
-    except Exception:
-        logging.warning("Could not deliver recovery email. Check SMTP configuration.")
+    except Exception as exc:
+        # Log the error type and SMTP code only, never the address, the link or the password.
+        logging.warning(
+            "Could not deliver recovery email (%s %s). Check SMTP configuration.",
+            type(exc).__name__,
+            getattr(exc, "smtp_code", ""),
+        )
 
 
 class Auth:
@@ -189,7 +198,16 @@ class Auth:
             if operation == "register":
                 name = string(data.get("name"))
                 pw = password(data.get("password"))
-                call(db, "CALL sec_register(%s,%s,%s)", (name, email, HASHER.hash(pw)))
+                import mysql.connector
+
+                try:
+                    call(db, "CALL sec_register(%s,%s,%s)", (name, email, HASHER.hash(pw)))
+                except mysql.connector.Error as exc:
+                    if exc.errno != 1062:
+                        raise
+                    raise UserError(
+                        "This email is already registered. Sign in or use a different email."
+                    ) from None
                 return False
             if operation == "forgot":
                 allowed = bucket(db, "recovery:" + email, 3)

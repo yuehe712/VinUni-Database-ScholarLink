@@ -43,6 +43,15 @@ def connect(config, role):
     )
 
 
+def check_version(cnx):
+    """MySQL 8.0.22 can crash inside a trigger, and older releases refuse the sign-in query."""
+    found = str(one(cnx, "SELECT VERSION() AS v")["v"])
+    if tuple(int(n) for n in found.split("-")[0].split(".")[:3]) < (8, 0, 23):
+        raise SystemExit(
+            f"MySQL {found} is not supported by the web application. Install MySQL 8.0.23 or later."
+        )
+
+
 @contextmanager
 def session_db(config, role):
     db = connect(config, role)

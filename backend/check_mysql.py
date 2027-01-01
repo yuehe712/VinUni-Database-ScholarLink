@@ -1,7 +1,7 @@
 """Run safe checks on the new local database. No real login, application or enrollment is created."""
 
 import sys
-from backend.db import settings, session_db, one, rows
+from backend.db import settings, session_db, one, rows, check_version
 from backend import queries
 from backend.auth import USER
 from backend.run import create_app
@@ -9,6 +9,7 @@ from backend.run import create_app
 
 def check(config):
     with session_db(config, "auth") as db:
+        check_version(db)
         admin = one(
             db,
             "SELECT "
@@ -75,4 +76,6 @@ if __name__ == "__main__":
         )
         if getattr(e, "errno", None) in (1142, 1143, 1146, 1305, 1370, 1054, 1064):
             print(str(e)[:280])
+            print("If this database was installed by an earlier version, rename backend/.private/phase3.json")
+            print("and run backend/start.command again. It creates a new database and keeps the old one.")
         sys.exit(1)

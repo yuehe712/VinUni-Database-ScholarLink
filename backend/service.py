@@ -129,6 +129,29 @@ class Service(Auth):
                 max_age=0,
             )
 
+    def own_file(self, user, aid, key):
+        """An applicant can reopen files of their own application, before and after submission."""
+        if role(user) != "applicant":
+            raise PermissionError()
+        with session_db(self.config, "applicant") as db:
+            f = one(
+                db,
+                """SELECT f.OriginalName,f.FileBytes,f.MediaType FROM web_file f
+              JOIN application a ON a.ApplicationID=f.ApplicationID
+              JOIN applicant p ON p.ApplicantID=a.ApplicantID
+              WHERE p.UserID=%s AND f.ApplicationID=%s AND f.FileKey=%s""",
+                (user["id"], ident(aid), string(key, 48)),
+            )
+        if not f:
+            raise PermissionError()
+        return send_file(
+            io.BytesIO(bytes(f["FileBytes"])),
+            mimetype=f["MediaType"],
+            as_attachment=True,
+            download_name=f["OriginalName"],
+            max_age=0,
+        )
+
     def change(self, user, action, data):
         # Retry only database deadlocks after rollback. Never retry uncertain network errors.
         for attempt in range(3):

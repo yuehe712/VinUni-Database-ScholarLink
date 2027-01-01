@@ -6,7 +6,7 @@ import secrets
 from decimal import Decimal
 from .db import call, one, rows, write, enum, need, string, ident, check_date
 from .auth import email_address
-from .identity import save_identity
+from .identity import read_identity, save_identity
 
 PERSONAL = dict(
     name=120,
@@ -45,12 +45,13 @@ GROUPS = {
         achievements=8000,
     ),
     "honors": dict(name=150, org=150, date=10, level=30, description=8000),
-    "tests": dict(name=80, score=20, date=10, expiry=10),
+    "tests": dict(name=80, other=80, score=20, scale=8, date=10, expiry=10),
     "refs": dict(name=120, org=150, position=100, relation=60, email=255, phone=20),
 }
 LINKS = {"ActivityProof": "activities", "Certificate": "honors", "TestScore": "tests"}
 TESTS = ["IELTS", "TOEFL", "SAT", "ACT"]
-TYPES = ["IdentityDocument", "CV", "Transcript", *LINKS]
+PHONE = re.compile(r"\+?[0-9]{1,15}")
+TYPES = ["IdentityDocument", "CV", "Transcript", *LINKS, "Other"]
 
 
 def blank(user):
@@ -116,7 +117,11 @@ def clean_draft(data, files):
                 and len(indexes) == len(set(indexes)),
                 "Select matching records.",
             )
-        profile["docs"].append(dict(type=kind, key=key, name=files[key], links=indexes))
+        item = dict(type=kind, key=key, name=files[key], links=indexes)
+        if kind == "Other":
+            item["other"] = string(doc.get("other"), 80, False)
+            need(item["other"], "Enter the type of the other document.")
+        profile["docs"].append(item)
     prefs = data.get("prefs", [])
     need(
         isinstance(prefs, list)
@@ -126,6 +131,28 @@ def clean_draft(data, files):
         "Rank up to three distinct majors.",
     )
     return dict(profile=profile, prefs=prefs)
+
+
+def phone(value):
+    need(
+        not value or PHONE.fullmatch(value),
+        "Enter phone numbers with digits only, up to 15.",
+    )
+
+
+def settle_tests(p):
+    """A submitted result stores the actual name of a test entered under Other."""
+    for x in p["tests"]:
+        other = x.pop("other", "")
+        if x["name"] == "Other":
+            x["name"] = other.upper() if other.upper() in TESTS else other
+
+
+def reopen_tests(p):
+    """The reverse of settle_tests, for details copied into a new draft."""
+    for x in p["tests"]:
+        if x.get("name") and x["name"] not in (*TESTS, "Other"):
+            x.update(name="Other", other=x["name"])
 
 
 def complete(value):
@@ -139,12 +166,15 @@ def complete(value):
         p,
         "name email phone gender currentCountry currentProvinceOrCity currentWardOrCommune currentStreetAddress permanentCountry permanentProvinceOrCity permanentWardOrCommune permanentStreetAddress ethnicity school city country curriculum",
     )
+    need(p.get("essay"), "Write your personal statement.")
+    phone(p["phone"])
     enum(p["gender"], ["Female", "Male", "Other", "Undisclosed"])
     email_address(p["email"])
     need(value["prefs"], "Rank at least one major.")
     need(1 <= len(p["guardians"]) <= 2, "Enter a primary guardian.")
     for x in p["guardians"]:
         required(x, "name phone relation email job employee")
+        phone(x["phone"])
         email_address(x["email"])
         if enum(x["employee"], ["Yes", "No"]) == "Yes":
             required(x, "company")
@@ -165,6 +195,7 @@ def complete(value):
         )
     for x in p["refs"]:
         required(x, "name org position relation email")
+        phone(x["phone"])
         email_address(x["email"])
     for x in p["activities"]:
         required(x, "name org role start")
@@ -179,7 +210,19 @@ def complete(value):
         )
     for x in p["tests"]:
         required(x, "name score date")
-        need(x["name"] in TESTS, "Choose IELTS, TOEFL, SAT or ACT as the test name.")
+        need(x["name"] in (*TESTS, "Other"), "Choose a test from the list, or Other.")
+        need(x["name"] != "Other" or x.get("other"), "Enter the name of the other test.")
+        if x.get("scale"):
+            need(
+                re.fullmatch(r"[0-9]{1,5}(\.[0-9]{1,2})?", x["scale"])
+                and Decimal(x["scale"]) > 0,
+                "Enter a score scale above 0 with at most two decimals.",
+            )
+            need(
+                not re.fullmatch(r"[0-9]+(\.[0-9]+)?", x["score"])
+                or Decimal(x["score"]) <= Decimal(x["scale"]),
+                "The score cannot be higher than its scale.",
+            )
         d = check_date(x["date"])
         need(not x["expiry"] or check_date(x["expiry"]) >= d, "Invalid test expiry.")
     for kind in ("CV", "IdentityDocument"):
@@ -262,10 +305,14 @@ def save(db, config, user, data):
         db, "SELECT Revision FROM web_case WHERE ApplicationID=%s FOR UPDATE", (aid,)
     )
     revision(data, stored["Revision"] if stored else 0)
-    if data["profile"].get("identity"):
+    entered = string(data["profile"].get("identity"), 120, False).upper()
+    if entered:
         # The bundled procedure owns its transaction. Recheck ownership and revision afterwards.
         db.commit()
-        save_identity(db, config, user, aid, data["profile"]["identity"])
+        saved = read_identity(db, config, user, aid)
+        db.commit()
+        if entered != saved:
+            save_identity(db, config, user, aid, entered)
         lock(db, user["id"], aid)
         stored = one(
             db,
@@ -298,6 +345,7 @@ def prepare(db, user, data):
     value = clean_draft(json.loads(meta["DraftData"]), file_map(db, aid))
     complete(value)
     p = value["profile"]
+    settle_tests(p)
     # Locks held throughout the relational write. A later edit clears Prepared.
     for table in (
         "academic_record",
@@ -400,8 +448,8 @@ def prepare(db, user, data):
         (
             "tests",
             "standardized_test_result",
-            "TestName,ScoreOrLevel,ObtainedDate,ExpirationDate",
-            "name score date expiry",
+            "TestName,ScoreOrLevel,ScoreScale,ObtainedDate,ExpirationDate",
+            "name score scale date expiry",
         ),
         (
             "refs",
@@ -424,8 +472,8 @@ def prepare(db, user, data):
     for d in p["docs"]:
         did = write(
             db,
-            "INSERT INTO supporting_document(ApplicationID,DocumentType,FileReference) VALUES(%s,%s,%s)",
-            (aid, d["type"], d["key"]),
+            "INSERT INTO supporting_document(ApplicationID,DocumentType,OtherTypeName,FileReference) VALUES(%s,%s,%s,%s)",
+            (aid, d["type"], d.get("other"), d["key"]),
         )
         if d["type"] == "Transcript":
             for gid in grades:

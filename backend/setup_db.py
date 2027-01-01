@@ -7,7 +7,7 @@ import secrets
 import sys
 
 from argon2 import PasswordHasher
-from backend.db import CONFIG, ROOT
+from backend.db import CONFIG, ROOT, check_version
 
 SQL = ROOT / "database"
 # Use the portal installer only. Team reporting scripts can share a numeric prefix.
@@ -100,6 +100,7 @@ def grants(database, prefix):
         yield from grant(
             role, "SELECT (FileKey,OriginalName,ApplicationID,MediaType)", "web_file"
         )
+    yield from grant("applicant", "SELECT (FileBytes)", "web_file")
     yield from grant("applicant", "INSERT, DELETE", DRAFT)
     yield from grant("applicant", "INSERT", "guardian high_school web_file")
     yield from grant("applicant", "INSERT, UPDATE", "web_case")
@@ -281,6 +282,7 @@ def main():
             use_pure=True,
         )
         del root
+        check_version(cnx)
         print("New schema:", config["database"])
         install(cnx, config, pw)
         with os.fdopen(
