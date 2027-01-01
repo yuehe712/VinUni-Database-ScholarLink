@@ -1,0 +1,329 @@
+ScholarLink, report section 8: recorded output. MySQL 8.0.46, Linux, 4 CPU cores, 128 MB buffer pool, 1 January 2027.
+B = before 03_indexes.sql, A = after. 31 measured runs per query. Median [min-max] in ms.
+cand = candidate index (VerificationStatus, ApplicationID), named idx_document_status_app in the report.
+
+== factor 1
+Q1 4 before 0.050 [0.050-0.077] after 0.009 [0.008-0.020]  x5.5
+Q2 30 before 0.082 [0.081-0.124] after 0.011 [0.011-0.031]  x7.3
+Q3 10 before 0.068 [0.067-0.096] after 0.007 [0.006-0.014]  x9.6
+Q4 303 before 0.643 [0.616-0.741] after 0.888 [0.859-1.020]  x0.7
+Q5 4 before 0.009 [0.007-0.037] after 0.006 [0.005-0.006]  x1.5
+cand 0.577 0.545 0.621
+-> Nested loop inner join  (cost=313 rows=197) (actual time=0.239..0.579 rows=303 loops=1)
+    -> Filter: (d.VerificationStatus = 'Pending')  (cost=70.7 rows=691) (actual time=0.00902..0.184 rows=691 loops=1)
+        -> Covering index lookup on d using idx_candidate (VerificationStatus='Pending')  (cost=70.7 rows=691) (actual time=0.00847..0.12 rows=691 loops=1)
+    -> Filter: (a.`Status` in ('Submitted','UnderReview'))  (cost=0.25 rows=0.286) (actual time=442e-6..472e-6 rows=0.438 loops=691)
+        -> Single-row index lookup on a using PRIMARY (ApplicationID=d.ApplicationID)  (cost=0.25 rows=1) (actual time=232e-6..254e-6 rows=1 loops=691)
+cand_only 0.562 0.547 0.602
+-> Nested loop inner join  (cost=313 rows=197) (actual time=0.238..0.578 rows=303 loops=1)
+    -> Filter: (d.VerificationStatus = 'Pending')  (cost=70.7 rows=691) (actual time=0.0156..0.192 rows=691 loops=1)
+        -> Covering index lookup on d using idx_candidate (VerificationStatus='Pending')  (cost=70.7 rows=691) (actual time=0.0148..0.128 rows=691 loops=1)
+    -> Filter: (a.`Status` in ('Submitted','UnderReview'))  (cost=0.25 rows=0.286) (actual time=428e-6..458e-6 rows=0.438 loops=691)
+        -> Single-row index lookup on a using PRIMARY (ApplicationID=d.ApplicationID)  (cost=0.25 rows=1) (actual time=227e-6..249e-6 rows=1 loops=691)
+Q1 
+ B -> Filter: (application.`Status` in ('Submitted','UnderReview'))  (cost=7.65 rows=24) (actual time=0.046..0.0498 rows=4 loops=1)
+    -> Index lookup on application using fk_AssignedAdminID (AssignedAdminID=7)  (cost=7.65 rows=84) (actual time=0.0392..0.0437 rows=84 loops=1) 
+ A -> Index range scan on application using idx_application_admin_status over (AssignedAdminID = 7 AND Status = 'Submitted') OR (AssignedAdminID = 7 AND Status = 'UnderReview'), with index condition: ((application.AssignedAdminID = 7) and (application.`Status` in ('Submitted','UnderReview')))  (cost=2.31 rows=4) (actual time=0.00534..0.00862 rows=4 loops=1)
+Q2 
+ B -> Sort: application.SubmittedAt  (cost=7.18 rows=135) (actual time=0.0813..0.0824 rows=30 loops=1)
+    -> Filter: (application.`Status` = 'Submitted')  (cost=7.18 rows=135) (actual time=0.0623..0.077 rows=30 loops=1)
+        -> Index lookup on application using fk_AdmissionPeriodID (AdmissionPeriodID=4)  (cost=7.18 rows=135) (actual time=0.0612..0.0682 rows=135 loops=1) 
+ A -> Filter: (application.`Status` = 'Submitted')  (cost=3.66 rows=30) (actual time=0.00684..0.0123 rows=30 loops=1)
+    -> Covering index lookup on application using idx_application_period_status (AdmissionPeriodID=4, Status='Submitted')  (cost=3.66 rows=30) (actual time=0.00635..0.00876 rows=30 loops=1)
+Q3 
+ B -> Filter: ((admission_offer.OfferStatus = 'Issued') and (admission_offer.ResponseDeadline <= TIMESTAMP'2027-01-12 00:00:00'))  (cost=34.1 rows=22.1) (actual time=0.0491..0.0689 rows=10 loops=1)
+    -> Table scan on admission_offer  (cost=34.1 rows=331) (actual time=0.0103..0.0497 rows=331 loops=1) 
+ A -> Filter: ((admission_offer.OfferStatus = 'Issued') and (admission_offer.ResponseDeadline <= TIMESTAMP'2027-01-12 00:00:00'))  (cost=2.26 rows=10) (actual time=0.00489..0.00689 rows=10 loops=1)
+    -> Covering index range scan on admission_offer using idx_offer_status_deadline over (OfferStatus = 'Issued' AND NULL < ResponseDeadline <= '2027-01-12 00:00:00')  (cost=2.26 rows=10) (actual time=0.00419..0.00511 rows=10 loops=1)
+Q4 
+ B -> Nested loop inner join  (cost=918 rows=729) (actual time=0.27..0.677 rows=303 loops=1)
+    -> Filter: (a.`Status` in ('Submitted','UnderReview'))  (cost=152 rows=429) (actual time=0.263..0.373 rows=70 loops=1)
+        -> Table scan on a  (cost=152 rows=1500) (actual time=0.0174..0.256 rows=1500 loops=1)
+    -> Filter: (d.VerificationStatus = 'Pending')  (cost=1.28 rows=1.7) (actual time=0.0028..0.00375 rows=4.33 loops=70)
+        -> Index lookup on d using fk_supporting_document_ApplicationID (ApplicationID=a.ApplicationID)  (cost=1.28 rows=5.11) (actual time=0.00256..0.00319 rows=4.89 loops=70) 
+ A -> Nested loop inner join  (cost=384 rows=197) (actual time=0.508..0.878 rows=303 loops=1)
+    -> Index lookup on d using idx_document_verification (VerificationStatus='Pending'), with index condition: (d.VerificationStatus = 'Pending')  (cost=142 rows=691) (actual time=0.0477..0.503 rows=691 loops=1)
+    -> Filter: (a.`Status` in ('Submitted','UnderReview'))  (cost=0.25 rows=0.286) (actual time=412e-6..442e-6 rows=0.438 loops=691)
+        -> Single-row index lookup on a using PRIMARY (ApplicationID=d.ApplicationID)  (cost=0.25 rows=1) (actual time=218e-6..240e-6 rows=1 loops=691)
+Q5 
+ B -> Sort: application_status_history.ChangedAt  (cost=1.4 rows=4) (actual time=0.00782..0.00811 rows=4 loops=1)
+    -> Index lookup on application_status_history using fk_ApplicationID (ApplicationID=700)  (cost=1.4 rows=4) (actual time=0.00495..0.00573 rows=4 loops=1) 
+ A -> Index lookup on application_status_history using idx_history_app_time (ApplicationID=700)  (cost=1.4 rows=4) (actual time=0.0048..0.00556 rows=4 loops=1)
+idx_offer_status_deadline	16.0000
+idx_application_admin_status	48.0000
+idx_application_period_status	48.0000
+idx_history_app_time	144.0000
+idx_document_verification	144.0000
+
+== factor 20
+Q1 80 before 1.060 [1.010-1.230] after 0.068 [0.066-0.091]  x15.5
+Q2 600 before 1.710 [1.670-2.230] after 0.149 [0.144-0.204]  x11.5
+Q3 200 before 1.280 [1.260-1.350] after 0.055 [0.053-0.075]  x23.4
+Q4 6060 before 13.000 [12.800-13.700] after 19.500 [19.300-20.400]  x0.7
+Q5 4 before 0.010 [0.008-0.074] after 0.006 [0.005-0.007]  x1.7
+cand 11.4 11.3 11.5
+-> Nested loop inner join  (cost=11491 rows=7278) (actual time=0.219..11.3 rows=6060 loops=1)
+    -> Filter: (d.VerificationStatus = 'Pending')  (cost=2576 rows=25472) (actual time=0.0118..3.6 rows=13820 loops=1)
+        -> Covering index lookup on d using idx_candidate (VerificationStatus='Pending')  (cost=2576 rows=25472) (actual time=0.0113..2.32 rows=13820 loops=1)
+    -> Filter: (a.`Status` in ('Submitted','UnderReview'))  (cost=0.25 rows=0.286) (actual time=423e-6..454e-6 rows=0.438 loops=13820)
+        -> Single-row index lookup on a using PRIMARY (ApplicationID=d.ApplicationID)  (cost=0.25 rows=1) (actual time=220e-6..242e-6 rows=1 loops=13820)
+cand_only 11.7 11.4 14.7
+-> Nested loop inner join  (cost=11491 rows=7278) (actual time=0.225..11.5 rows=6060 loops=1)
+    -> Filter: (d.VerificationStatus = 'Pending')  (cost=2576 rows=25472) (actual time=0.0117..3.66 rows=13820 loops=1)
+        -> Covering index lookup on d using idx_candidate (VerificationStatus='Pending')  (cost=2576 rows=25472) (actual time=0.0112..2.36 rows=13820 loops=1)
+    -> Filter: (a.`Status` in ('Submitted','UnderReview'))  (cost=0.25 rows=0.286) (actual time=433e-6..463e-6 rows=0.438 loops=13820)
+        -> Single-row index lookup on a using PRIMARY (ApplicationID=d.ApplicationID)  (cost=0.25 rows=1) (actual time=225e-6..248e-6 rows=1 loops=13820)
+Q1 
+ B -> Filter: (application.`Status` in ('Submitted','UnderReview'))  (cost=169 rows=480) (actual time=0.116..1.07 rows=80 loops=1)
+    -> Index lookup on application using fk_AssignedAdminID (AssignedAdminID=7)  (cost=169 rows=1680) (actual time=0.108..0.951 rows=1680 loops=1) 
+ A -> Index range scan on application using idx_application_admin_status over (AssignedAdminID = 7 AND Status = 'Submitted') OR (AssignedAdminID = 7 AND Status = 'UnderReview'), with index condition: ((application.AssignedAdminID = 7) and (application.`Status` in ('Submitted','UnderReview')))  (cost=36.5 rows=80) (actual time=0.0329..0.0679 rows=80 loops=1)
+Q2 
+ B -> Sort: application.SubmittedAt  (cost=159 rows=2700) (actual time=1.65..1.67 rows=600 loops=1)
+    -> Filter: (application.`Status` = 'Submitted')  (cost=159 rows=2700) (actual time=0.138..1.59 rows=600 loops=1)
+        -> Index lookup on application using fk_AdmissionPeriodID (AdmissionPeriodID=4)  (cost=159 rows=2700) (actual time=0.136..1.43 rows=2700 loops=1) 
+ A -> Filter: (application.`Status` = 'Submitted')  (cost=62.1 rows=600) (actual time=0.0383..0.167 rows=600 loops=1)
+    -> Covering index lookup on application using idx_application_period_status (AdmissionPeriodID=4, Status='Submitted')  (cost=62.1 rows=600) (actual time=0.0377..0.108 rows=600 loops=1)
+Q3 
+ B -> Filter: ((admission_offer.OfferStatus = 'Issued') and (admission_offer.ResponseDeadline <= TIMESTAMP'2027-01-12 00:00:00'))  (cost=659 rows=434) (actual time=0.0851..1.34 rows=200 loops=1)
+    -> Table scan on admission_offer  (cost=659 rows=6505) (actual time=0.0621..0.934 rows=6620 loops=1) 
+ A -> Filter: ((admission_offer.OfferStatus = 'Issued') and (admission_offer.ResponseDeadline <= TIMESTAMP'2027-01-12 00:00:00'))  (cost=41.1 rows=200) (actual time=0.0107..0.054 rows=200 loops=1)
+    -> Covering index range scan on admission_offer using idx_offer_status_deadline over (OfferStatus = 'Issued' AND NULL < ResponseDeadline <= '2027-01-12 00:00:00')  (cost=41.1 rows=200) (actual time=0.01..0.0316 rows=200 loops=1)
+Q4 
+ B -> Nested loop inner join  (cost=18723 rows=14914) (actual time=0.372..12.8 rows=6060 loops=1)
+    -> Filter: (a.`Status` in ('Submitted','UnderReview'))  (cost=3064 rows=8639) (actual time=0.365..6.66 rows=1400 loops=1)
+        -> Table scan on a  (cost=3064 rows=30235) (actual time=0.225..4.61 rows=30000 loops=1)
+    -> Filter: (d.VerificationStatus = 'Pending')  (cost=1.29 rows=1.73) (actual time=0.00309..0.00406 rows=4.33 loops=1400)
+        -> Index lookup on d using fk_supporting_document_ApplicationID (ApplicationID=a.ApplicationID)  (cost=1.29 rows=5.18) (actual time=0.00286..0.00351 rows=4.89 loops=1400) 
+ A -> Nested loop inner join  (cost=12178 rows=7320) (actual time=10.5..19.3 rows=6060 loops=1)
+    -> Index lookup on d using idx_document_verification (VerificationStatus='Pending'), with index condition: (d.VerificationStatus = 'Pending')  (cost=3211 rows=25620) (actual time=0.111..11 rows=13820 loops=1)
+    -> Filter: (a.`Status` in ('Submitted','UnderReview'))  (cost=0.25 rows=0.286) (actual time=472e-6..501e-6 rows=0.438 loops=13820)
+        -> Single-row index lookup on a using PRIMARY (ApplicationID=d.ApplicationID)  (cost=0.25 rows=1) (actual time=275e-6..296e-6 rows=1 loops=13820)
+Q5 
+ B -> Sort: application_status_history.ChangedAt  (cost=1.4 rows=4) (actual time=0.0076..0.00788 rows=4 loops=1)
+    -> Index lookup on application_status_history using fk_ApplicationID (ApplicationID=700)  (cost=1.4 rows=4) (actual time=0.00491..0.00563 rows=4 loops=1) 
+ A -> Index lookup on application_status_history using idx_history_app_time (ApplicationID=700)  (cost=1.4 rows=4) (actual time=0.00506..0.00587 rows=4 loops=1)
+idx_offer_status_deadline	128.0000
+idx_application_admin_status	480.0000
+idx_application_period_status	1552.0000
+idx_history_app_time	2576.0000
+idx_document_verification	3600.0000
+
+write ms {'without': [132.06, 130.585, 133.296, 139.161, 147.648, 146.312, 146.794], 'with': [167.138, 161.515, 151.571, 162.389, 166.308, 169.767, 172.264]} {'without': 139.161, 'with': 166.308}
+
+== Q4 correction (columns: size factor, state, median, min, max, rows)
+1 index 0.889 0.851 1.01 303
+-> Nested loop inner join  (cost=384 rows=197) (actual time=0.506..0.875 rows=303 loops=1)
+    -> Index lookup on d using idx_document_verification (VerificationStatus='Pending'), with index condition: (d.VerificationStatus = 'Pending')  (cost=142 rows=691) (actual time=0.0469..0.502 rows=691 loops=1)
+    -> Filter: (a.`Status` in ('Submitted','UnderReview'))  (cost=0.25 rows=0.286) (actual time=409e-6..438e-6 rows=0.438 loops=691)
+        -> Single-row index lookup on a using PRIMARY (ApplicationID=d.ApplicationID)  (cost=0.25 rows=1) (actual time=215e-6..238e-6 rows=1 loops=691)
+1 index+hist 0.636 0.607 0.742 303
+-> Nested loop inner join  (cost=278 rows=32.2) (actual time=0.03..0.633 rows=303 loops=1)
+    -> Filter: (a.`Status` in ('Submitted','UnderReview'))  (cost=152 rows=70) (actual time=0.0244..0.34 rows=70 loops=1)
+        -> Covering index scan on a using idx_application_admin_status  (cost=152 rows=1500) (actual time=0.0148..0.217 rows=1500 loops=1)
+    -> Filter: (d.VerificationStatus = 'Pending')  (cost=1.29 rows=0.461) (actual time=0.00287..0.00385 rows=4.33 loops=70)
+        -> Index lookup on d using fk_supporting_document_ApplicationID (ApplicationID=a.ApplicationID)  (cost=1.29 rows=5.16) (actual time=0.00262..0.00328 rows=4.89 loops=70)
+1 index+hist+cand 0.518 0.491 0.553 303
+-> Nested loop inner join  (cost=246 rows=314) (actual time=0.0266..0.517 rows=303 loops=1)
+    -> Filter: (a.`Status` in ('Submitted','UnderReview'))  (cost=152 rows=70) (actual time=0.0234..0.318 rows=70 loops=1)
+        -> Covering index scan on a using idx_application_admin_status  (cost=152 rows=1500) (actual time=0.0141..0.217 rows=1500 loops=1)
+    -> Filter: (d.VerificationStatus = 'Pending')  (cost=0.903 rows=4.48) (actual time=0.00164..0.00253 rows=4.33 loops=70)
+        -> Covering index lookup on d using idx_candidate (VerificationStatus='Pending', ApplicationID=a.ApplicationID)  (cost=0.903 rows=4.48) (actual time=0.00149..0.00201 rows=4.33 loops=70)
+{'Q1': 0.00993, 'Q2': 0.0116, 'Q3': 0.00719, 'Q4': 0.636, 'Q5': 0.00566}
+20 index 20.2 19.9 22.7 6060
+-> Nested loop inner join  (cost=12178 rows=7320) (actual time=11.2..20.9 rows=6060 loops=1)
+    -> Index lookup on d using idx_document_verification (VerificationStatus='Pending'), with index condition: (d.VerificationStatus = 'Pending')  (cost=3211 rows=25620) (actual time=0.101..12.2 rows=13820 loops=1)
+    -> Filter: (a.`Status` in ('Submitted','UnderReview'))  (cost=0.25 rows=0.286) (actual time=489e-6..520e-6 rows=0.438 loops=13820)
+        -> Single-row index lookup on a using PRIMARY (ApplicationID=d.ApplicationID)  (cost=0.25 rows=1) (actual time=285e-6..306e-6 rows=1 loops=13820)
+20 index+hist 13.6 13.4 14.4 6060
+-> Nested loop inner join  (cost=5502 rows=1154) (actual time=0.368..13.5 rows=6060 loops=1)
+    -> Filter: (a.`Status` in ('Submitted','UnderReview'))  (cost=3065 rows=1412) (actual time=0.36..6.3 rows=1400 loops=1)
+        -> Covering index scan on a using idx_application_admin_status  (cost=3065 rows=30250) (actual time=0.188..4.29 rows=30000 loops=1)
+    -> Filter: (d.VerificationStatus = 'Pending')  (cost=1.23 rows=0.818) (actual time=0.00376..0.0048 rows=4.33 loops=1400)
+        -> Index lookup on d using fk_supporting_document_ApplicationID (ApplicationID=a.ApplicationID)  (cost=1.23 rows=4.93) (actual time=0.00353..0.00423 rows=4.89 loops=1400)
+20 index+hist+cand 9.6 9.53 9.78 6060
+-> Nested loop inner join  (cost=5136 rows=6585) (actual time=0.383..9.63 rows=6060 loops=1)
+    -> Filter: (a.`Status` in ('Submitted','UnderReview'))  (cost=3062 rows=1410) (actual time=0.377..6.38 rows=1400 loops=1)
+        -> Covering index scan on a using idx_application_admin_status  (cost=3062 rows=30215) (actual time=0.185..4.37 rows=30000 loops=1)
+    -> Filter: (d.VerificationStatus = 'Pending')  (cost=1 rows=4.67) (actual time=0.00114..0.00201 rows=4.33 loops=1400)
+        -> Covering index lookup on d using idx_candidate (VerificationStatus='Pending', ApplicationID=a.ApplicationID)  (cost=1 rows=4.67) (actual time=0.001..0.00151 rows=4.33 loops=1400)
+{'Q1': 0.0647, 'Q2': 0.146, 'Q3': 0.0549, 'Q4': 13.6, 'Q5': 0.00572}
+
+== Section 9.2: attempts from real role connections
+[scholarlink_reporting] SELECT COUNT(*) FROM rpt_acceptance_rate
+COUNT(*)
+312
+[scholarlink_reporting] SELECT Email FROM user LIMIT 1
+ERROR 1142 (42000) at line 1: SELECT command denied to user 'scholarlink_reporting'@'localhost' for table 'user'
+[scholarlink_reporting] SELECT IdentityNumberEncrypted FROM applicant LIMIT 1
+ERROR 1142 (42000) at line 1: SELECT command denied to user 'scholarlink_reporting'@'localhost' for table 'applicant'
+[scholarlink_worker] UPDATE admission_offer SET OfferStatus='Accepted' WHERE OfferID=1
+ERROR 1142 (42000) at line 1: UPDATE command denied to user 'scholarlink_worker'@'localhost' for table 'admission_offer'
+[scholarlink_admin] DELETE FROM application_status_history WHERE HistoryID=1
+ERROR 1142 (42000) at line 1: DELETE command denied to user 'scholarlink_admin'@'localhost' for table 'application_status_history'
+[scholarlink_applicant] CALL sp_issue_offer(7,1)
+ERROR 1370 (42000) at line 1: execute command denied to user 'scholarlink_applicant'@'localhost' for routine 'scholarlink.sp_issue_offer'
+[scholarlink_admin] CALL sec_admin_search(7,"' OR 1=1 -- ",NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,'SubmittedAt','ASC')
+[scholarlink_admin] CALL sec_admin_search(7,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,'1;DROP TABLE','ASC')
+ERROR 1644 (45000) at line 1: Invalid search filter or sort
+[scholarlink_admin] CALL sec_admin_detail(7,1014)
+ERROR 1644 (45000) at line 1: Case access denied
+
+
+===== REPEAT RUN with the final 03_indexes.sql installed (1 January 2027) =====
+A = five measured indexes. index+hist+cand = installed state. Section 8 quotes the first run above,
+except the size and write cost of idx_document_status_app, which come from this run.
+== factor 1
+Q1 4 before 0.054 [0.051-0.092] after 0.012 [0.009-0.043]  x4.4
+Q2 30 before 0.091 [0.086-0.177] after 0.013 [0.012-0.018]  x7.2
+Q3 10 before 0.070 [0.068-0.258] after 0.008 [0.007-0.033]  x8.5
+Q4 303 before 0.650 [0.617-0.751] after 0.994 [0.880-2.120]  x0.7
+Q5 4 before 0.011 [0.009-0.043] after 0.006 [0.005-0.009]  x1.9
+cand 0.596 0.555 3.16
+-> Nested loop inner join  (cost=313 rows=197) (actual time=0.218..0.555 rows=303 loops=1)
+    -> Filter: (d.VerificationStatus = 'Pending')  (cost=70.7 rows=691) (actual time=0.0101..0.184 rows=691 loops=1)
+        -> Covering index lookup on d using idx_document_status_app (VerificationStatus='Pending')  (cost=70.7 rows=691) (actual time=0.00939..0.12 rows=691 loops=1)
+    -> Filter: (a.`Status` in ('Submitted','UnderReview'))  (cost=0.25 rows=0.286) (actual time=406e-6..436e-6 rows=0.438 loops=691)
+        -> Single-row index lookup on a using PRIMARY (ApplicationID=d.ApplicationID)  (cost=0.25 rows=1) (actual time=212e-6..233e-6 rows=1 loops=691)
+cand_only 0.583 0.553 0.9
+-> Nested loop inner join  (cost=313 rows=197) (actual time=0.245..0.592 rows=303 loops=1)
+    -> Filter: (d.VerificationStatus = 'Pending')  (cost=70.7 rows=691) (actual time=0.0111..0.196 rows=691 loops=1)
+        -> Covering index lookup on d using idx_document_status_app (VerificationStatus='Pending')  (cost=70.7 rows=691) (actual time=0.0106..0.129 rows=691 loops=1)
+    -> Filter: (a.`Status` in ('Submitted','UnderReview'))  (cost=0.25 rows=0.286) (actual time=441e-6..471e-6 rows=0.438 loops=691)
+        -> Single-row index lookup on a using PRIMARY (ApplicationID=d.ApplicationID)  (cost=0.25 rows=1) (actual time=233e-6..256e-6 rows=1 loops=691)
+Q1 
+ B -> Filter: (application.`Status` in ('Submitted','UnderReview'))  (cost=7.65 rows=24) (actual time=0.0488..0.0526 rows=4 loops=1)
+    -> Index lookup on application using fk_AssignedAdminID (AssignedAdminID=7)  (cost=7.65 rows=84) (actual time=0.0418..0.0464 rows=84 loops=1) 
+ A -> Index range scan on application using idx_application_admin_status over (AssignedAdminID = 7 AND Status = 'Submitted') OR (AssignedAdminID = 7 AND Status = 'UnderReview'), with index condition: ((application.AssignedAdminID = 7) and (application.`Status` in ('Submitted','UnderReview')))  (cost=2.31 rows=4) (actual time=0.00782..0.0116 rows=4 loops=1)
+Q2 
+ B -> Sort: application.SubmittedAt  (cost=7.18 rows=135) (actual time=0.0894..0.0906 rows=30 loops=1)
+    -> Filter: (application.`Status` = 'Submitted')  (cost=7.18 rows=135) (actual time=0.0687..0.0837 rows=30 loops=1)
+        -> Index lookup on application using fk_AdmissionPeriodID (AdmissionPeriodID=4)  (cost=7.18 rows=135) (actual time=0.0675..0.0747 rows=135 loops=1) 
+ A -> Filter: (application.`Status` = 'Submitted')  (cost=3.66 rows=30) (actual time=0.00657..0.012 rows=30 loops=1)
+    -> Covering index lookup on application using idx_application_period_status (AdmissionPeriodID=4, Status='Submitted')  (cost=3.66 rows=30) (actual time=0.00607..0.00847 rows=30 loops=1)
+Q3 
+ B -> Filter: ((admission_offer.OfferStatus = 'Issued') and (admission_offer.ResponseDeadline <= TIMESTAMP'2027-01-12 00:00:00'))  (cost=34.1 rows=22.1) (actual time=0.0488..0.0683 rows=10 loops=1)
+    -> Table scan on admission_offer  (cost=34.1 rows=331) (actual time=0.0108..0.0499 rows=331 loops=1) 
+ A -> Filter: ((admission_offer.OfferStatus = 'Issued') and (admission_offer.ResponseDeadline <= TIMESTAMP'2027-01-12 00:00:00'))  (cost=2.26 rows=10) (actual time=0.00654..0.00888 rows=10 loops=1)
+    -> Covering index range scan on admission_offer using idx_offer_status_deadline over (OfferStatus = 'Issued' AND NULL < ResponseDeadline <= '2027-01-12 00:00:00')  (cost=2.26 rows=10) (actual time=0.00557..0.00673 rows=10 loops=1)
+Q4 
+ B -> Nested loop inner join  (cost=927 rows=738) (actual time=0.257..0.64 rows=303 loops=1)
+    -> Filter: (a.`Status` in ('Submitted','UnderReview'))  (cost=152 rows=429) (actual time=0.251..0.359 rows=70 loops=1)
+        -> Table scan on a  (cost=152 rows=1500) (actual time=0.0177..0.234 rows=1500 loops=1)
+    -> Filter: (d.VerificationStatus = 'Pending')  (cost=1.29 rows=1.72) (actual time=0.00274..0.00369 rows=4.33 loops=70)
+        -> Index lookup on d using fk_supporting_document_ApplicationID (ApplicationID=a.ApplicationID)  (cost=1.29 rows=5.17) (actual time=0.00252..0.00315 rows=4.89 loops=70) 
+ A -> Nested loop inner join  (cost=384 rows=197) (actual time=0.537..0.916 rows=303 loops=1)
+    -> Index lookup on d using idx_document_verification (VerificationStatus='Pending'), with index condition: (d.VerificationStatus = 'Pending')  (cost=142 rows=691) (actual time=0.0516..0.522 rows=691 loops=1)
+    -> Filter: (a.`Status` in ('Submitted','UnderReview'))  (cost=0.25 rows=0.286) (actual time=440e-6..469e-6 rows=0.438 loops=691)
+        -> Single-row index lookup on a using PRIMARY (ApplicationID=d.ApplicationID)  (cost=0.25 rows=1) (actual time=232e-6..254e-6 rows=1 loops=691)
+Q5 
+ B -> Sort: application_status_history.ChangedAt  (cost=1.4 rows=4) (actual time=0.00854..0.00885 rows=4 loops=1)
+    -> Index lookup on application_status_history using fk_ApplicationID (ApplicationID=700)  (cost=1.4 rows=4) (actual time=0.00524..0.00599 rows=4 loops=1) 
+ A -> Index lookup on application_status_history using idx_history_app_time (ApplicationID=700)  (cost=1.4 rows=4) (actual time=0.00474..0.00543 rows=4 loops=1)
+idx_offer_status_deadline	16.0000
+idx_application_admin_status	48.0000
+idx_application_period_status	48.0000
+idx_history_app_time	144.0000
+idx_document_verification	144.0000
+
+== factor 20
+Q1 80 before 1.170 [1.080-2.410] after 0.072 [0.070-0.128]  x16.2
+Q2 600 before 1.760 [1.710-1.940] after 0.146 [0.139-0.195]  x12.1
+Q3 200 before 1.310 [1.240-1.870] after 0.056 [0.054-0.095]  x23.2
+Q4 6060 before 14.300 [13.800-23.300] after 24.100 [23.200-31.200]  x0.6
+Q5 4 before 0.012 [0.010-0.048] after 0.009 [0.007-0.011]  x1.4
+cand 12.1 11.9 17.7
+-> Nested loop inner join  (cost=11491 rows=7278) (actual time=0.325..12.2 rows=6060 loops=1)
+    -> Filter: (d.VerificationStatus = 'Pending')  (cost=2576 rows=25472) (actual time=0.0157..3.77 rows=13820 loops=1)
+        -> Covering index lookup on d using idx_document_status_app (VerificationStatus='Pending')  (cost=2576 rows=25472) (actual time=0.0152..2.46 rows=13820 loops=1)
+    -> Filter: (a.`Status` in ('Submitted','UnderReview'))  (cost=0.25 rows=0.286) (actual time=475e-6..505e-6 rows=0.438 loops=13820)
+        -> Single-row index lookup on a using PRIMARY (ApplicationID=d.ApplicationID)  (cost=0.25 rows=1) (actual time=266e-6..288e-6 rows=1 loops=13820)
+cand_only 12.2 12.0 17.9
+-> Nested loop inner join  (cost=11491 rows=7278) (actual time=0.242..12 rows=6060 loops=1)
+    -> Filter: (d.VerificationStatus = 'Pending')  (cost=2576 rows=25472) (actual time=0.0161..3.7 rows=13820 loops=1)
+        -> Covering index lookup on d using idx_document_status_app (VerificationStatus='Pending')  (cost=2576 rows=25472) (actual time=0.0154..2.36 rows=13820 loops=1)
+    -> Filter: (a.`Status` in ('Submitted','UnderReview'))  (cost=0.25 rows=0.286) (actual time=468e-6..498e-6 rows=0.438 loops=13820)
+        -> Single-row index lookup on a using PRIMARY (ApplicationID=d.ApplicationID)  (cost=0.25 rows=1) (actual time=263e-6..284e-6 rows=1 loops=13820)
+Q1 
+ B -> Filter: (application.`Status` in ('Submitted','UnderReview'))  (cost=169 rows=480) (actual time=0.192..2.28 rows=80 loops=1)
+    -> Index lookup on application using fk_AssignedAdminID (AssignedAdminID=7)  (cost=169 rows=1680) (actual time=0.181..1.99 rows=1680 loops=1) 
+ A -> Index range scan on application using idx_application_admin_status over (AssignedAdminID = 7 AND Status = 'Submitted') OR (AssignedAdminID = 7 AND Status = 'UnderReview'), with index condition: ((application.AssignedAdminID = 7) and (application.`Status` in ('Submitted','UnderReview')))  (cost=36.5 rows=80) (actual time=0.0344..0.07 rows=80 loops=1)
+Q2 
+ B -> Sort: application.SubmittedAt  (cost=159 rows=2700) (actual time=1.73..1.75 rows=600 loops=1)
+    -> Filter: (application.`Status` = 'Submitted')  (cost=159 rows=2700) (actual time=0.14..1.66 rows=600 loops=1)
+        -> Index lookup on application using fk_AdmissionPeriodID (AdmissionPeriodID=4)  (cost=159 rows=2700) (actual time=0.139..1.46 rows=2700 loops=1) 
+ A -> Filter: (application.`Status` = 'Submitted')  (cost=62.1 rows=600) (actual time=0.0174..0.142 rows=600 loops=1)
+    -> Covering index lookup on application using idx_application_period_status (AdmissionPeriodID=4, Status='Submitted')  (cost=62.1 rows=600) (actual time=0.017..0.084 rows=600 loops=1)
+Q3 
+ B -> Filter: ((admission_offer.OfferStatus = 'Issued') and (admission_offer.ResponseDeadline <= TIMESTAMP'2027-01-12 00:00:00'))  (cost=662 rows=436) (actual time=0.11..1.28 rows=200 loops=1)
+    -> Table scan on admission_offer  (cost=662 rows=6540) (actual time=0.0868..0.931 rows=6620 loops=1) 
+ A -> Filter: ((admission_offer.OfferStatus = 'Issued') and (admission_offer.ResponseDeadline <= TIMESTAMP'2027-01-12 00:00:00'))  (cost=41.1 rows=200) (actual time=0.0126..0.0567 rows=200 loops=1)
+    -> Covering index range scan on admission_offer using idx_offer_status_deadline over (OfferStatus = 'Issued' AND NULL < ResponseDeadline <= '2027-01-12 00:00:00')  (cost=41.1 rows=200) (actual time=0.0116..0.034 rows=200 loops=1)
+Q4 
+ B -> Nested loop inner join  (cost=18402 rows=14682) (actual time=0.386..13.9 rows=6060 loops=1)
+    -> Filter: (a.`Status` in ('Submitted','UnderReview'))  (cost=2985 rows=8414) (actual time=0.371..6.9 rows=1400 loops=1)
+        -> Table scan on a  (cost=2985 rows=29450) (actual time=0.229..4.8 rows=30000 loops=1)
+    -> Filter: (d.VerificationStatus = 'Pending')  (cost=1.31 rows=1.74) (actual time=0.00363..0.00464 rows=4.33 loops=1400)
+        -> Index lookup on d using fk_supporting_document_ApplicationID (ApplicationID=a.ApplicationID)  (cost=1.31 rows=5.23) (actual time=0.0034..0.00407 rows=4.89 loops=1400) 
+ A -> Nested loop inner join  (cost=12178 rows=7320) (actual time=13.5..23.4 rows=6060 loops=1)
+    -> Index lookup on d using idx_document_verification (VerificationStatus='Pending'), with index condition: (d.VerificationStatus = 'Pending')  (cost=3211 rows=25620) (actual time=0.125..13.7 rows=13820 loops=1)
+    -> Filter: (a.`Status` in ('Submitted','UnderReview'))  (cost=0.25 rows=0.286) (actual time=566e-6..598e-6 rows=0.438 loops=13820)
+        -> Single-row index lookup on a using PRIMARY (ApplicationID=d.ApplicationID)  (cost=0.25 rows=1) (actual time=360e-6..384e-6 rows=1 loops=13820)
+Q5 
+ B -> Sort: application_status_history.ChangedAt  (cost=1.4 rows=4) (actual time=0.0104..0.0107 rows=4 loops=1)
+    -> Index lookup on application_status_history using fk_ApplicationID (ApplicationID=700)  (cost=1.4 rows=4) (actual time=0.00631..0.00728 rows=4 loops=1) 
+ A -> Index lookup on application_status_history using idx_history_app_time (ApplicationID=700)  (cost=1.4 rows=4) (actual time=0.00681..0.00778 rows=4 loops=1)
+idx_offer_status_deadline	128.0000
+idx_application_admin_status	480.0000
+idx_application_period_status	1552.0000
+idx_history_app_time	2576.0000
+idx_document_verification	3600.0000
+
+write ms {'without': [138.428, 130.037, 142.664, 114.76, 128.475, 129.469, 130.131], 'with': [164.334, 154.315, 159.585, 154.026, 152.325, 152.486, 153.872]} {'without': 130.037, 'with': 154.026}
+== Q4 correction: histogram, then covering index
+1 index 0.962 0.906 1.35 303
+-> Nested loop inner join  (cost=384 rows=197) (actual time=0.531..0.906 rows=303 loops=1)
+    -> Index lookup on d using idx_document_verification (VerificationStatus='Pending'), with index condition: (d.VerificationStatus = 'Pending')  (cost=142 rows=691) (actual time=0.052..0.528 rows=691 loops=1)
+    -> Filter: (a.`Status` in ('Submitted','UnderReview'))  (cost=0.25 rows=0.286) (actual time=416e-6..446e-6 rows=0.438 loops=691)
+        -> Single-row index lookup on a using PRIMARY (ApplicationID=d.ApplicationID)  (cost=0.25 rows=1) (actual time=222e-6..244e-6 rows=1 loops=691)
+1 index+hist 0.655 0.612 0.922 303
+-> Nested loop inner join  (cost=278 rows=32.2) (actual time=0.0332..0.617 rows=303 loops=1)
+    -> Filter: (a.`Status` in ('Submitted','UnderReview'))  (cost=152 rows=70) (actual time=0.0263..0.322 rows=70 loops=1)
+        -> Covering index scan on a using idx_application_admin_status  (cost=152 rows=1500) (actual time=0.0166..0.22 rows=1500 loops=1)
+    -> Filter: (d.VerificationStatus = 'Pending')  (cost=1.29 rows=0.461) (actual time=0.00293..0.0039 rows=4.33 loops=70)
+        -> Index lookup on d using fk_supporting_document_ApplicationID (ApplicationID=a.ApplicationID)  (cost=1.29 rows=5.15) (actual time=0.00271..0.00335 rows=4.89 loops=70)
+1 index+hist+cand 0.542 0.475 0.64 303
+-> Nested loop inner join  (cost=247 rows=325) (actual time=0.0289..0.542 rows=303 loops=1)
+    -> Filter: (a.`Status` in ('Submitted','UnderReview'))  (cost=152 rows=70) (actual time=0.0253..0.352 rows=70 loops=1)
+        -> Covering index scan on a using idx_application_admin_status  (cost=152 rows=1500) (actual time=0.0157..0.248 rows=1500 loops=1)
+    -> Filter: (d.VerificationStatus = 'Pending')  (cost=0.903 rows=4.65) (actual time=0.00147..0.00239 rows=4.33 loops=70)
+        -> Covering index lookup on d using idx_document_status_app (VerificationStatus='Pending', ApplicationID=a.ApplicationID)  (cost=0.903 rows=4.65) (actual time=0.00132..0.00188 rows=4.33 loops=70)
+histogram only {'Q1': 0.0123, 'Q2': 0.0137, 'Q3': 0.00888, 'Q4': 0.655, 'Q5': 0.00792}
+final state    {'Q1': 0.0102, 'Q2': 0.0122, 'Q3': 0.00818, 'Q4': 0.542, 'Q5': 0.00764}
+20 index 22.7 21.8 28.8 6060
+-> Nested loop inner join  (cost=12178 rows=7320) (actual time=12.4..22.8 rows=6060 loops=1)
+    -> Index lookup on d using idx_document_verification (VerificationStatus='Pending'), with index condition: (d.VerificationStatus = 'Pending')  (cost=3211 rows=25620) (actual time=0.14..13.5 rows=13820 loops=1)
+    -> Filter: (a.`Status` in ('Submitted','UnderReview'))  (cost=0.25 rows=0.286) (actual time=534e-6..564e-6 rows=0.438 loops=13820)
+        -> Single-row index lookup on a using PRIMARY (ApplicationID=d.ApplicationID)  (cost=0.25 rows=1) (actual time=321e-6..344e-6 rows=1 loops=13820)
+20 index+hist 14.1 13.8 19.8 6060
+-> Nested loop inner join  (cost=5599 rows=1207) (actual time=0.386..14.1 rows=6060 loops=1)
+    -> Filter: (a.`Status` in ('Submitted','UnderReview'))  (cost=3059 rows=1409) (actual time=0.376..6.38 rows=1400 loops=1)
+        -> Covering index scan on a using idx_application_admin_status  (cost=3059 rows=30185) (actual time=0.19..4.32 rows=30000 loops=1)
+    -> Filter: (d.VerificationStatus = 'Pending')  (cost=1.29 rows=0.857) (actual time=0.00417..0.00522 rows=4.33 loops=1400)
+        -> Index lookup on d using fk_supporting_document_ApplicationID (ApplicationID=a.ApplicationID)  (cost=1.29 rows=5.15) (actual time=0.00393..0.00465 rows=4.89 loops=1400)
+20 index+hist+cand 9.79 9.6 13.5 6060
+-> Nested loop inner join  (cost=4995 rows=6404) (actual time=0.354..10 rows=6060 loops=1)
+    -> Filter: (a.`Status` in ('Submitted','UnderReview'))  (cost=2978 rows=1371) (actual time=0.349..6.47 rows=1400 loops=1)
+        -> Covering index scan on a using idx_application_admin_status  (cost=2978 rows=29380) (actual time=0.181..4.39 rows=30000 loops=1)
+    -> Filter: (d.VerificationStatus = 'Pending')  (cost=1 rows=4.67) (actual time=0.00128..0.00221 rows=4.33 loops=1400)
+        -> Covering index lookup on d using idx_document_status_app (VerificationStatus='Pending', ApplicationID=a.ApplicationID)  (cost=1 rows=4.67) (actual time=0.00113..0.00169 rows=4.33 loops=1400)
+histogram only {'Q1': 0.0683, 'Q2': 0.148, 'Q3': 0.0557, 'Q4': 14.1, 'Q5': 0.00716}
+final state    {'Q1': 0.0704, 'Q2': 0.147, 'Q3': 0.056, 'Q4': 9.79, 'Q5': 0.00747}
+idx_offer_status_deadline	128.0000
+idx_application_admin_status	480.0000
+idx_application_period_status	1552.0000
+idx_history_app_time	2576.0000
+idx_document_status_app	2576.0000
+idx_document_verification	3600.0000
+
+== write cost of idx_document_status_app, five measured indexes already present
+write ms {'without': [157.97, 152.153, 153.183, 155.4, 151.607, 152.151, 154.531], 'with': [157.899, 161.972, 170.932, 174.555, 160.802, 164.745, 167.143]} {'without': 153.183, 'with': 164.745}
