@@ -1,0 +1,32 @@
+Test ID,Requirement,Scenario,Expected Result,Status
+ADM01,FR05,Search applications by name or ID,Return matching applications assigned to the administrator.,Pass
+ADM02,FR05,"Filter by college, major or status",Display only records matching the selected filters.,Pass
+ADM03,FR05,Sort by submission date,Display applications in the selected date order.,Pass
+ADM04,FR08,Start application review,Application status changes from Submitted to UnderReview.,Pass
+ADM05,FR10,Verify supporting documents,Document status changes from Pending to Verified.,Pass
+ADM06,FR10,Reject a document without a reason,Reject the action and require a reason.,Pass
+ADM07,FR10,Verify references,"Update verification status, verifier and timestamp.",Pass
+ADM08,FR08,Schedule an interview before all evidence is verified,Prevent interview scheduling.,Pass
+ADM09,FR08,Verify all evidence and schedule an interview,Application status changes from UnderReview to Interview.,Pass
+ADM10,FR08,Record an interview outcome before the scheduled interview,Prevent recording the outcome.,Pass
+ADM11,FR08,"Record Pass, Fail or Waitlist",Save the selected interview outcome.,Pass
+ADM12,FR08,Reject an application,Set application status to Rejected and record the reason.,Pass
+ADM13,FR12,Edit submitted applicant information,Prevent changes to submitted information.,Pass
+ADM14,FR08,Approve an offer before the applicant passes the interview,Prevent offer approval.,Pass
+ADM15,FR08,Select an admitted major,Allow selection only from the applicant's ranked preferences.,Pass
+ADM16,FR08,Select an ineligible scholarship,Prevent selection of the ineligible scholarship.,Pass
+ADM17,FR08,Combine eligible scholarships,Calculate the correct combined discount without exceeding 100%.,Pass
+ADM18,FR08,Approve an offer,Offer status changes to Approved.,Pass
+ADM19,FR08,Issue an approved offer,Offer status changes to Issued and application status to Offered.,Pass
+ADM20,FR08,Issue a duplicate offer,Prevent a second offer for the application.,Pass
+ADM21,BR22,Check the offer response deadline,Deadline equals IssuedAt plus 14 days.,Pass
+ADM22,FR07,Issue an offer with a limited scholarship,Reserved scholarship slots increase accordingly.,Pass
+ADM23,FR08,Record an accepted scholarship,Allow the accepted scholarship to be recorded only once.,Pass
+ADM24,BR20,Select a lower-ranked preference before evaluating higher-ranked preferences,Prevent evaluation of a lower-ranked preference until higher-ranked preferences have been found ineligible for admission.,Pass
+ADM25,BR20,Select a lower-ranked preference to obtain a higher scholarship or available slot,Prevent skipping an eligible higher-ranked preference because of a lower scholarship discount or unavailable scholarship capacity.,Pass
+ADM26,BR20,Evaluate all submitted preferences as ineligible,Application status changes to Rejected; no offer is created.,Pass
+ADM27,FR04,Activate or deactivate a scholarship,The scholarship's active status updates accordingly.,Pass
+ADM28,FR04,Filter and sort scholarships,Display scholarships matching the selected filters and sort order.,Pass
+ADM29,FR09,Check application status distribution,Display application counts grouped by status.,Pass
+ADM30,FR09,Check scholarship distribution,Display scholarship distribution in the reporting interface.,Pass
+ADM31,FR09,Export a report,Export the report as a CSV file.,Pass
