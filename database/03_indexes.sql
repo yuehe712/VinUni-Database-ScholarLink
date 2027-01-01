@@ -21,6 +21,15 @@ CREATE INDEX idx_offer_status_deadline
 CREATE INDEX idx_document_verification
     ON supporting_document (VerificationStatus, UploadedAt);
 
+-- Pending documents joined with applications under review (Q4 in 09):
+-- covers the join column, so document rows are not read from the table.
+CREATE INDEX idx_document_status_app
+    ON supporting_document (VerificationStatus, ApplicationID);
+
+-- No index starts with application.Status, so the optimizer needs a histogram
+-- to estimate Q4. Repeat this statement after large changes in the data.
+ANALYZE TABLE application UPDATE HISTOGRAM ON Status WITH 8 BUCKETS;
+
 -- Applicant-reference verification queue, grouped by application.
 CREATE INDEX idx_reference_verification
     ON applicant_reference (VerificationStatus, ApplicationID);

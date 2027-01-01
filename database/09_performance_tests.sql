@@ -6,8 +6,8 @@
 -- Run the file twice and compare the second run, so both plans read from memory.
 
 SET @staff_id=7;
-SET @period_id=3;
-SET @as_of='2027-01-05 12:00:00';
+SET @period_id=4;
+SET @as_of='2027-01-12 00:00:00';
 
 -- Fresh statistics, so the optimizer compares real row counts.
 ANALYZE LOCAL TABLE application, admission_offer, supporting_document, application_status_history;
@@ -36,9 +36,9 @@ EXPLAIN ANALYZE SELECT OfferID,ResponseDeadline
 FROM admission_offer
 WHERE OfferStatus='Issued' AND ResponseDeadline<=@as_of;
 
--- Q4: pending documents, joined with their application.
+-- Q4: pending documents, joined with their application. Both plans use the histogram of 03_indexes.sql.
 EXPLAIN ANALYZE SELECT d.DocumentID,d.ApplicationID,a.AssignedAdminID
-FROM supporting_document d IGNORE INDEX (idx_document_verification)
+FROM supporting_document d IGNORE INDEX (idx_document_verification, idx_document_status_app)
 JOIN application a USING(ApplicationID)
 WHERE d.VerificationStatus='Pending' AND a.Status IN ('Submitted','UnderReview');
 EXPLAIN ANALYZE SELECT d.DocumentID,d.ApplicationID,a.AssignedAdminID
