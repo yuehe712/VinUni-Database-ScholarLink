@@ -526,6 +526,7 @@ BEGIN
         END IF;
     ELSE
         IF NOT (CAST(OLD.DocumentType AS BINARY) <=> CAST(NEW.DocumentType AS BINARY))
+           OR NOT (CAST(OLD.OtherTypeName AS BINARY) <=> CAST(NEW.OtherTypeName AS BINARY))
            OR NOT (CAST(OLD.FileReference AS BINARY) <=> CAST(NEW.FileReference AS BINARY))
            OR NOT (CAST(OLD.UploadedAt AS BINARY) <=> CAST(NEW.UploadedAt AS BINARY)) THEN
             SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Submitted evidence content is immutable';

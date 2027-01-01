@@ -132,7 +132,7 @@ SELECT q.ItemType, q.ItemID, a.ApplicationID, a.ApplicantID, a.AssignedAdminID,
        y.AcademicYear, q.ItemName, q.UploadedAt, q.VerificationStatus
 FROM (
     SELECT 'Document' AS ItemType, DocumentID AS ItemID, ApplicationID,
-           DocumentType AS ItemName, UploadedAt, VerificationStatus
+           COALESCE(OtherTypeName, DocumentType) AS ItemName, UploadedAt, VerificationStatus
     FROM supporting_document WHERE VerificationStatus='Pending'
     UNION ALL
     SELECT 'Reference', ReferenceID, ApplicationID, FullName, NULL, VerificationStatus

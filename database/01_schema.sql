@@ -175,24 +175,12 @@ CREATE TABLE `application_preference` (
     ApplicationID INT NOT NULL,
     MajorID INT NOT NULL,
     PreferenceRank TINYINT NOT NULL,
-    -- BR20: decisions are separate from the applicant's immutable submitted ranks.
-    EvaluationStatus ENUM('Pending','Eligible','Ineligible') NOT NULL DEFAULT 'Pending',
-    EvaluationReason VARCHAR(500) NULL,
-    EvaluatedBy INT NULL,
-    EvaluatedAt DATETIME NULL,
     CONSTRAINT fk_application_preference_ApplicationID FOREIGN KEY (ApplicationID) REFERENCES `application` (ApplicationID),
     CONSTRAINT fk_application_preference_MajorID FOREIGN KEY (MajorID) REFERENCES `major` (MajorID),
     CONSTRAINT uk_application_preference_1 UNIQUE (ApplicationID, MajorID),
     CONSTRAINT uk_application_preference_2 UNIQUE (ApplicationID, PreferenceRank),
     CONSTRAINT uk_application_preference_3 UNIQUE (PreferenceID, ApplicationID),
-    CONSTRAINT fk_application_preference_EvaluatedBy FOREIGN KEY (EvaluatedBy) REFERENCES `administrator` (UserID),
-    CONSTRAINT ck_application_preference_1 CHECK (PreferenceRank BETWEEN 1 AND 3),
-    CONSTRAINT ck_application_preference_evaluation CHECK (
-        (EvaluationStatus='Pending' AND EvaluationReason IS NULL AND EvaluatedBy IS NULL AND EvaluatedAt IS NULL)
-        OR
-        (EvaluationStatus IN ('Eligible','Ineligible') AND EvaluationReason IS NOT NULL
-            AND TRIM(EvaluationReason)<>'' AND EvaluatedBy IS NOT NULL AND EvaluatedAt IS NOT NULL)
-    )
+    CONSTRAINT ck_application_preference_1 CHECK (PreferenceRank BETWEEN 1 AND 3)
 ) ENGINE=InnoDB;
 
 CREATE TABLE `interview` (
@@ -314,7 +302,8 @@ CREATE TABLE `award_slot` (
 CREATE TABLE `supporting_document` (
     DocumentID INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
     ApplicationID INT NOT NULL,
-    DocumentType ENUM('Transcript','Certificate','TestScore','ActivityProof','IdentityDocument','CV') NOT NULL,
+    DocumentType ENUM('Transcript','Certificate','TestScore','ActivityProof','IdentityDocument','CV','Other') NOT NULL,
+    OtherTypeName VARCHAR(80) NULL,
     FileReference VARCHAR(255) NOT NULL,
     UploadedAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     VerifiedBy INT NULL,
@@ -326,7 +315,9 @@ CREATE TABLE `supporting_document` (
     CONSTRAINT fk_supporting_document_VerifiedBy FOREIGN KEY (VerifiedBy) REFERENCES `administrator` (UserID),
     CONSTRAINT ck_supporting_document_1 CHECK ((VerificationStatus = 'Pending') = (VerifiedAt IS NULL)),
     CONSTRAINT ck_supporting_document_2 CHECK ((VerificationStatus = 'Pending') = (VerifiedBy IS NULL)),
-    CONSTRAINT ck_supporting_document_3 CHECK ((VerificationStatus = 'Rejected') = (RejectionReason IS NOT NULL))
+    CONSTRAINT ck_supporting_document_3 CHECK ((VerificationStatus = 'Rejected') = (RejectionReason IS NOT NULL)),
+    CONSTRAINT ck_supporting_document_4 CHECK ((DocumentType = 'Other') = (OtherTypeName IS NOT NULL)),
+    CONSTRAINT ck_supporting_document_5 CHECK (TRIM(OtherTypeName) <> '')
 ) ENGINE=InnoDB;
 
 CREATE TABLE `applicant_reference` (
@@ -393,12 +384,15 @@ CREATE TABLE `award_and_honor` (
 CREATE TABLE `standardized_test_result` (
     TestResultID INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
     ApplicationID INT NOT NULL,
-    TestName ENUM('IELTS','TOEFL','SAT','ACT') NOT NULL,
+    TestName VARCHAR(80) NOT NULL,
     ScoreOrLevel VARCHAR(20) NOT NULL,
+    ScoreScale DECIMAL(7,2) NULL,
     ObtainedDate DATE NOT NULL,
     ExpirationDate DATE NULL,
     CONSTRAINT fk_standardized_test_result_ApplicationID FOREIGN KEY (ApplicationID) REFERENCES `profile_version` (ApplicationID),
-    CONSTRAINT ck_standardized_test_result_1 CHECK (ExpirationDate IS NULL OR ExpirationDate >= ObtainedDate)
+    CONSTRAINT ck_standardized_test_result_1 CHECK (ExpirationDate IS NULL OR ExpirationDate >= ObtainedDate),
+    CONSTRAINT ck_standardized_test_result_2 CHECK (TRIM(TestName) <> ''),
+    CONSTRAINT ck_standardized_test_result_3 CHECK (ScoreScale IS NULL OR ScoreScale > 0)
 ) ENGINE=InnoDB;
 
 CREATE TABLE `academic_document` (

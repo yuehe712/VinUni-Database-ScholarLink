@@ -157,6 +157,9 @@ BEGIN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Complete name, email, phone and gender first';
     END IF;
     SET v_essay=TRIM(REGEXP_REPLACE(COALESCE(v_essay,''),'[[:space:]]+',' '));
+    IF v_essay='' THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Personal essay required';
+    END IF;
     IF CHAR_LENGTH(v_essay)-CHAR_LENGTH(REPLACE(v_essay,' ',''))>=400 THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Essay exceeds 400 words';
     END IF;
@@ -667,93 +670,6 @@ BEGIN
     SELECT v_slot AS SlotAllocationID;
 END$$
 
--- BR20 | Record the next preference's admission eligibility before scholarship evaluation.
--- Install the matching preference insert/update triggers and admin-only EXECUTE grant in 06/07.
--- p_reason records the admission assessment (not scholarship eligibility or slot availability).
--- Each evaluated preference is final. Cancelling an unissued approval does not reset it.
-DROP PROCEDURE IF EXISTS sp_evaluate_preference$$
-CREATE PROCEDURE sp_evaluate_preference(
-    IN p_actor INT,
-    IN p_app INT,
-    IN p_preference INT,
-    IN p_decision VARCHAR(16),
-    IN p_reason VARCHAR(500)
-)
-MODIFIES SQL DATA
-SQL SECURITY DEFINER
-BEGIN
-    DECLARE v_admin,v_actor,v_rank INT DEFAULT NULL;
-    DECLARE v_state,v_evaluation VARCHAR(24);
-    DECLARE v_now DATETIME;
-    DECLARE EXIT HANDLER FOR SQLEXCEPTION
-    BEGIN
-        ROLLBACK;
-        SET @scholarlink_reason = NULL;
-        RESIGNAL;
-    END;
-
-    SET @scholarlink_reason = NULL;
-    SET SESSION time_zone = '+07:00';
-    SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
-    START TRANSACTION;
-    -- Serialize preference decisions, approval, cancellation and issuance per application.
-    SELECT AssignedAdminID,Status INTO v_admin,v_state
-    FROM application WHERE ApplicationID=p_app FOR UPDATE;
-    SELECT d.UserID INTO v_actor FROM administrator d JOIN `user` u USING(UserID)
-    WHERE d.UserID=p_actor AND u.Role='Administrator' AND u.AccountStatus='Active' FOR SHARE;
-    IF v_actor IS NULL OR NOT COALESCE(p_actor=v_admin AND v_state='Interview',FALSE) THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Unauthorized application or invalid stage';
-    END IF;
-    IF NOT EXISTS(SELECT 1 FROM interview WHERE ApplicationID=p_app
-                  AND Outcome='Pass' AND RecordedBy=p_actor) THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Interview pass required';
-    END IF;
-    IF EXISTS(SELECT 1 FROM admission_offer WHERE ApplicationID=p_app) THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Offer already approved';
-    END IF;
-    IF NOT COALESCE(p_decision IN ('Eligible','Ineligible') AND TRIM(p_reason)<>'',FALSE) THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Admission decision and reason required';
-    END IF;
-
-    SELECT PreferenceRank,EvaluationStatus INTO v_rank,v_evaluation
-    FROM application_preference
-    WHERE ApplicationID=p_app AND PreferenceID=p_preference FOR UPDATE;
-    IF v_rank IS NULL THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Preference does not belong to application';
-    END IF;
-    IF v_evaluation<>'Pending' THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Preference decision already recorded';
-    END IF;
-    IF EXISTS(SELECT 1 FROM application_preference
-              WHERE ApplicationID=p_app AND EvaluationStatus='Eligible') THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='An eligible preference has already been selected';
-    END IF;
-    IF EXISTS(SELECT 1 FROM application_preference WHERE ApplicationID=p_app
-              AND PreferenceRank<v_rank AND EvaluationStatus<>'Ineligible') THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Evaluate higher-ranked preferences first';
-    END IF;
-    SET v_now=SYSDATE();
-    UPDATE application_preference
-    SET EvaluationStatus=p_decision, EvaluationReason=TRIM(p_reason),
-        EvaluatedBy=p_actor, EvaluatedAt=v_now
-    WHERE ApplicationID=p_app AND PreferenceID=p_preference;
-
-    IF p_decision='Ineligible' AND NOT EXISTS(
-        SELECT 1 FROM application_preference
-        WHERE ApplicationID=p_app AND EvaluationStatus<>'Ineligible'
-    ) THEN
-        SET @scholarlink_reason='All submitted major preferences are ineligible for admission';
-        UPDATE application SET Status='Rejected',LastChangedBy=p_actor,LastChangedAt=v_now
-        WHERE ApplicationID=p_app;
-        SET v_state='Rejected';
-    END IF;
-    SET @scholarlink_reason = NULL;
-    COMMIT;
-    SELECT p_preference AS PreferenceID,
-           IF(p_decision='Eligible','Eligible','Ineligible') AS EvaluationStatus,
-           v_state AS ApplicationStatus;
-END$$
-
 -- SP12 | BR04, BR12-20, BR24
 -- p_awards: JSON_ARRAY(3,9,10) with merit first, or JSON_ARRAY() for subsidy only.
 -- p_confirmed=1 attests to manual review of recommendations, graduation, relationship
@@ -775,8 +691,6 @@ BEGIN
     DECLARE v_period INT;
     DECLARE v_state VARCHAR(24);
     DECLARE v_major,v_offer,v_i,v_id,v_merits INT DEFAULT 0;
-    DECLARE v_rank,v_evaluator INT DEFAULT NULL;
-    DECLARE v_evaluation VARCHAR(16);
     DECLARE v_rate,v_base DECIMAL(5,2);
     DECLARE v_extra DECIMAL(15,2) DEFAULT 0;
     DECLARE v_kind,v_scope VARCHAR(32);
@@ -825,20 +739,10 @@ BEGIN
     IF NOT COALESCE((p_confirmed=1 AND JSON_TYPE(p_awards)='ARRAY'), FALSE) THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Confirm eligibility and supply a JSON array of scholarship IDs';
     END IF;
-    SELECT MajorID,PreferenceRank,EvaluationStatus,EvaluatedBy
-    INTO v_major,v_rank,v_evaluation,v_evaluator
-    FROM application_preference
+    SELECT MajorID INTO v_major FROM application_preference
     WHERE ApplicationID=p_app AND PreferenceID=p_preference FOR SHARE;
-    IF v_rank IS NULL THEN
+    IF v_major=0 THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Preference does not belong to application';
-    END IF;
-    -- BR20: only the first eligible preference may receive an offer.
-    IF NOT COALESCE(v_evaluation='Eligible' AND v_evaluator=p_actor,FALSE)
-       OR EXISTS(SELECT 1 FROM application_preference WHERE ApplicationID=p_app
-                 AND PreferenceRank<v_rank AND EvaluationStatus<>'Ineligible')
-       OR EXISTS(SELECT 1 FROM application_preference WHERE ApplicationID=p_app
-                 AND PreferenceRank>v_rank AND EvaluationStatus<>'Pending') THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Approve only the first eligible ranked preference';
     END IF;
     -- Provisional row is invisible outside the transaction until all components pass.
     INSERT INTO admission_offer(ApplicationID,PreferenceID,ApprovedBy,ApprovedAt,ApprovedDiscountPercent)
@@ -901,8 +805,7 @@ BEGIN
     SELECT v_offer AS OfferID, LEAST(100,v_base+v_extra) AS ApprovedDiscountPercent;
 END$$
 
--- BR11, BR19-20 | Withdraw an approval that has not been issued.
--- Admission eligibility decisions remain unchanged; reapproval is restricted to the same eligible preference.
+-- BR11, BR19 | Withdraw an approval that has not been issued. The case returns to the scholarship decision.
 DROP PROCEDURE IF EXISTS sp_cancel_approval$$
 CREATE PROCEDURE sp_cancel_approval(IN p_actor INT, IN p_offer INT)
 MODIFIES SQL DATA SQL SECURITY DEFINER
@@ -951,8 +854,6 @@ BEGIN
     DECLARE v_status VARCHAR(20);
     DECLARE v_deadline,v_issued_at DATETIME;
     DECLARE v_major INT;
-    DECLARE v_rank,v_evaluator INT DEFAULT NULL;
-    DECLARE v_evaluation VARCHAR(16);
     DECLARE v_used INT;
     DECLARE v_college,v_config,v_required,v_award,v_count INT;
     DECLARE v_mode VARCHAR(16);
@@ -986,22 +887,12 @@ BEGIN
     IF NOT COALESCE((v_status='Approved'), FALSE) THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Offer must be Approved';
     END IF;
-    SELECT m.CollegeID,o.ApprovedDiscountPercent,m.MajorID,
-           f.PreferenceRank,f.EvaluationStatus,f.EvaluatedBy
-    INTO v_college,v_total,v_major,v_rank,v_evaluation,v_evaluator
+    SELECT m.CollegeID,o.ApprovedDiscountPercent,m.MajorID INTO v_college,v_total,v_major
     FROM admission_offer o JOIN application_preference f ON f.PreferenceID=o.PreferenceID
     JOIN major m ON m.MajorID=f.MajorID
     WHERE o.OfferID=p_offer AND f.ApplicationID=p_app AND o.ApprovedBy=p_actor FOR SHARE;
     IF NOT COALESCE((v_college IS NOT NULL AND v_total BETWEEN 35 AND 100 AND EXISTS(SELECT 1 FROM interview WHERE ApplicationID=p_app AND Outcome='Pass' AND RecordedBy=p_actor)), FALSE) THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Invalid approval or interview';
-    END IF;
-    -- BR20: recheck the admitted preference inside the issuance transaction.
-    IF NOT COALESCE(v_rank IS NOT NULL AND v_evaluation='Eligible' AND v_evaluator=p_actor,FALSE)
-       OR EXISTS(SELECT 1 FROM application_preference WHERE ApplicationID=p_app
-                 AND PreferenceRank<v_rank AND EvaluationStatus<>'Ineligible')
-       OR EXISTS(SELECT 1 FROM application_preference WHERE ApplicationID=p_app
-                 AND PreferenceRank>v_rank AND EvaluationStatus<>'Pending') THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Issue only the first eligible ranked preference';
     END IF;
 
     -- Independently enforce mandatory counts; never pass an empty evidence set.
@@ -1340,10 +1231,8 @@ BEGIN
             IN ('null','Female','Male','Other','Undisclosed')
         WHEN 'award_and_honor' THEN JSON_UNQUOTE(JSON_EXTRACT(p_data,'$.AwardLevel')) COLLATE utf8mb4_0900_ai_ci
             IN ('null','School','District','Provincial','National','International')
-        WHEN 'standardized_test_result' THEN JSON_UNQUOTE(JSON_EXTRACT(p_data,'$.TestName')) COLLATE utf8mb4_0900_ai_ci
-            IN ('null','IELTS','TOEFL','SAT','ACT')
         WHEN 'supporting_document' THEN JSON_UNQUOTE(JSON_EXTRACT(p_data,'$.DocumentType')) COLLATE utf8mb4_0900_ai_ci
-            IN ('null','Transcript','Certificate','TestScore','ActivityProof','IdentityDocument','CV')
+            IN ('null','Transcript','Certificate','TestScore','ActivityProof','IdentityDocument','CV','Other')
         END,TRUE) THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Choose a value from the allowed list';
     END IF;
@@ -1471,9 +1360,10 @@ BEGIN
         END IF;
     ELSEIF p_entity='standardized_test_result' THEN
         IF p_op='Create' THEN
-            INSERT INTO standardized_test_result(ApplicationID,`TestName`,`ScoreOrLevel`,`ObtainedDate`,`ExpirationDate`)
+            INSERT INTO standardized_test_result(ApplicationID,`TestName`,`ScoreOrLevel`,`ScoreScale`,`ObtainedDate`,`ExpirationDate`)
             VALUES(p_app,CASE WHEN JSON_TYPE(JSON_EXTRACT(p_data,'$.TestName'))='NULL' THEN NULL ELSE JSON_UNQUOTE(JSON_EXTRACT(p_data,'$.TestName')) END,
             CASE WHEN JSON_TYPE(JSON_EXTRACT(p_data,'$.ScoreOrLevel'))='NULL' THEN NULL ELSE JSON_UNQUOTE(JSON_EXTRACT(p_data,'$.ScoreOrLevel')) END,
+            CASE WHEN JSON_TYPE(JSON_EXTRACT(p_data,'$.ScoreScale'))='NULL' THEN NULL ELSE JSON_UNQUOTE(JSON_EXTRACT(p_data,'$.ScoreScale')) END,
             CASE WHEN JSON_TYPE(JSON_EXTRACT(p_data,'$.ObtainedDate'))='NULL' THEN NULL ELSE JSON_UNQUOTE(JSON_EXTRACT(p_data,'$.ObtainedDate')) END,
             CASE WHEN JSON_TYPE(JSON_EXTRACT(p_data,'$.ExpirationDate'))='NULL' THEN NULL ELSE JSON_UNQUOTE(JSON_EXTRACT(p_data,'$.ExpirationDate')) END);
             SET v_result=LAST_INSERT_ID();
@@ -1484,6 +1374,7 @@ BEGIN
             IF p_op='Update' THEN
                 UPDATE standardized_test_result SET `TestName`=CASE WHEN JSON_TYPE(JSON_EXTRACT(p_data,'$.TestName'))='NULL' THEN NULL ELSE JSON_UNQUOTE(JSON_EXTRACT(p_data,'$.TestName')) END,
             `ScoreOrLevel`=CASE WHEN JSON_TYPE(JSON_EXTRACT(p_data,'$.ScoreOrLevel'))='NULL' THEN NULL ELSE JSON_UNQUOTE(JSON_EXTRACT(p_data,'$.ScoreOrLevel')) END,
+            `ScoreScale`=CASE WHEN JSON_TYPE(JSON_EXTRACT(p_data,'$.ScoreScale'))='NULL' THEN NULL ELSE JSON_UNQUOTE(JSON_EXTRACT(p_data,'$.ScoreScale')) END,
             `ObtainedDate`=CASE WHEN JSON_TYPE(JSON_EXTRACT(p_data,'$.ObtainedDate'))='NULL' THEN NULL ELSE JSON_UNQUOTE(JSON_EXTRACT(p_data,'$.ObtainedDate')) END,
             `ExpirationDate`=CASE WHEN JSON_TYPE(JSON_EXTRACT(p_data,'$.ExpirationDate'))='NULL' THEN NULL ELSE JSON_UNQUOTE(JSON_EXTRACT(p_data,'$.ExpirationDate')) END
                 WHERE ApplicationID=p_app AND TestResultID=p_row;
@@ -1494,8 +1385,9 @@ BEGIN
         END IF;
     ELSEIF p_entity='supporting_document' THEN
         IF p_op='Create' THEN
-            INSERT INTO supporting_document(ApplicationID,`DocumentType`,`FileReference`)
+            INSERT INTO supporting_document(ApplicationID,`DocumentType`,`OtherTypeName`,`FileReference`)
             VALUES(p_app,CASE WHEN JSON_TYPE(JSON_EXTRACT(p_data,'$.DocumentType'))='NULL' THEN NULL ELSE JSON_UNQUOTE(JSON_EXTRACT(p_data,'$.DocumentType')) END,
+            CASE WHEN JSON_TYPE(JSON_EXTRACT(p_data,'$.OtherTypeName'))='NULL' THEN NULL ELSE JSON_UNQUOTE(JSON_EXTRACT(p_data,'$.OtherTypeName')) END,
             CASE WHEN JSON_TYPE(JSON_EXTRACT(p_data,'$.FileReference'))='NULL' THEN NULL ELSE JSON_UNQUOTE(JSON_EXTRACT(p_data,'$.FileReference')) END);
             SET v_result=LAST_INSERT_ID();
         ELSEIF p_op IN ('Update','Delete') THEN
@@ -1504,6 +1396,7 @@ BEGIN
             END IF;
             IF p_op='Update' THEN
                 UPDATE supporting_document SET `DocumentType`=CASE WHEN JSON_TYPE(JSON_EXTRACT(p_data,'$.DocumentType'))='NULL' THEN NULL ELSE JSON_UNQUOTE(JSON_EXTRACT(p_data,'$.DocumentType')) END,
+            `OtherTypeName`=CASE WHEN JSON_TYPE(JSON_EXTRACT(p_data,'$.OtherTypeName'))='NULL' THEN NULL ELSE JSON_UNQUOTE(JSON_EXTRACT(p_data,'$.OtherTypeName')) END,
             `FileReference`=CASE WHEN JSON_TYPE(JSON_EXTRACT(p_data,'$.FileReference'))='NULL' THEN NULL ELSE JSON_UNQUOTE(JSON_EXTRACT(p_data,'$.FileReference')) END
                 WHERE ApplicationID=p_app AND DocumentID=p_row;
             ELSE
@@ -1693,7 +1586,7 @@ BEGIN
     INSERT INTO academic_record(ApplicationID,`HighSchoolID`,`GradeLevel`,`Semester`,`GPA`,`GPAScale`) SELECT p_app,`HighSchoolID`,`GradeLevel`,`Semester`,`GPA`,`GPAScale` FROM academic_record WHERE ApplicationID=p_source;
     INSERT INTO extracurricular_activity(ApplicationID,`ActivityName`,`Organization`,`Role`,`StartDate`,`EndDate`,`Description`,`Achievements`) SELECT p_app,`ActivityName`,`Organization`,`Role`,`StartDate`,`EndDate`,`Description`,`Achievements` FROM extracurricular_activity WHERE ApplicationID=p_source;
     INSERT INTO award_and_honor(ApplicationID,`AwardName`,`IssuingOrganization`,`ReceivedDate`,`AwardLevel`,`Description`) SELECT p_app,`AwardName`,`IssuingOrganization`,`ReceivedDate`,`AwardLevel`,`Description` FROM award_and_honor WHERE ApplicationID=p_source;
-    INSERT INTO standardized_test_result(ApplicationID,`TestName`,`ScoreOrLevel`,`ObtainedDate`,`ExpirationDate`) SELECT p_app,`TestName`,`ScoreOrLevel`,`ObtainedDate`,`ExpirationDate` FROM standardized_test_result WHERE ApplicationID=p_source;
+    INSERT INTO standardized_test_result(ApplicationID,`TestName`,`ScoreOrLevel`,`ScoreScale`,`ObtainedDate`,`ExpirationDate`) SELECT p_app,`TestName`,`ScoreOrLevel`,`ScoreScale`,`ObtainedDate`,`ExpirationDate` FROM standardized_test_result WHERE ApplicationID=p_source;
     INSERT INTO applicant_reference(ApplicationID,`FullName`,`Organization`,`Position`,`Relationship`,`Email`,`PhoneNumber`) SELECT p_app,`FullName`,`Organization`,`Position`,`Relationship`,`Email`,`PhoneNumber` FROM applicant_reference WHERE ApplicationID=p_source;
     -- Files must be newly uploaded/copied by authorized storage service with fresh references; no verification reused.
 
