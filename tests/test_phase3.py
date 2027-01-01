@@ -186,7 +186,7 @@ class Suite:
         return val,iv,cipher,mac,digest
     def filled(self,period=None,historical=False):
         u,app,email=self.draft(period,historical); self.bundle(u,app)
-        self.x("UPDATE profile_version SET Gender='Female',PhoneNumber='000',CurrentCountry='Vietnam' WHERE ApplicationID=%s",app)
+        self.x("UPDATE profile_version SET Gender='Female',PhoneNumber='000',CurrentCountry='Vietnam',PersonalEssay='Synthetic statement' WHERE ApplicationID=%s",app)
         g=self.insert("INSERT INTO guardian(ApplicantID,GuardianType) VALUES(%s,'Primary')",u)
         self.x("INSERT INTO guardian_version(ApplicationID,GuardianID,FullName,RelationshipType,PhoneNumber) VALUES(%s,%s,'Synthetic','Mother','000')",app,g)
         call(self.a,"sp_set_preferences",u,app,json.dumps([self.major]))
@@ -311,11 +311,11 @@ class Suite:
     def commitments(self,slot):
         return self.s("SELECT COUNT(*) FROM award_slot l JOIN scholarship_award w USING(ScholarshipAwardID) JOIN admission_offer o USING(OfferID) WHERE SlotAllocationID=%s AND OfferStatus IN ('Issued','Accepted')",slot)
 
-@test("I01","NFR04,NFR09","information_schema","Object counts and names exactly match supplied core SQL","33 tables, 195 columns, 11 views, 50 procedures, 46 triggers, 12 explicit indexes")
+@test("I01","NFR04,NFR09","information_schema","Object counts and names exactly match supplied core SQL","33 tables, 197 columns, 11 views, 50 procedures, 46 triggers, 12 explicit indexes")
 def installation(s):
     for kind,sql,expected in [
         ("tables","SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='scholarlink' AND table_type='BASE TABLE'",33),
-        ("columns","SELECT COUNT(*) FROM information_schema.columns c JOIN information_schema.tables t USING(table_schema,table_name) WHERE c.table_schema='scholarlink' AND t.table_type='BASE TABLE'",195),
+        ("columns","SELECT COUNT(*) FROM information_schema.columns c JOIN information_schema.tables t USING(table_schema,table_name) WHERE c.table_schema='scholarlink' AND t.table_type='BASE TABLE'",197),
         ("views","SELECT COUNT(*) FROM information_schema.views WHERE table_schema='scholarlink'",11),
         ("routines","SELECT COUNT(*) FROM information_schema.routines WHERE routine_schema='scholarlink' AND routine_type='PROCEDURE'",50),
         ("triggers","SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema='scholarlink'",46),
@@ -476,11 +476,14 @@ def submit_open(s):
         call(s.a,"sp_submit_application",u,a);equal(s.status(a),"Submitted")
         equal(s.s("SELECT COUNT(*) FROM application WHERE ApplicationID=%s AND AssignedAdminID IS NOT NULL AND DATE(SubmittedAt)=%s",a,today),1)
         equal(s.s("SELECT COUNT(*) FROM application_status_history WHERE ApplicationID=%s AND NewStatus='Submitted'",a),1)
-@test("P03C","BR03,BR05,BR08-10","sp_submit_application","Test missing identity, excessive essay, nonconsecutive rank and missing mandatory documents","Every invalid submission remains Draft; no history side effects")
+@test("P03C","BR03,BR05,BR08-10","sp_submit_application","Test missing identity, missing or excessive essay, nonconsecutive rank and missing mandatory documents","Every invalid submission remains Draft; no history side effects")
 def submit_negative(s):
     u,a,_=s.filled()
     s.x("UPDATE applicant SET IdentityNumberEncrypted=NULL,IdentityNumberIV=NULL,IdentityNumberMAC=NULL,IdentityNumberLookupHMAC=NULL WHERE UserID=%s",u)
     denied(lambda:call(s.a,"sp_submit_application",u,a),message="protected identification");s.bundle(u,a)
+    for blank in (None,"  "):
+        s.x("UPDATE profile_version SET PersonalEssay=%s WHERE ApplicationID=%s",blank,a)
+        denied(lambda:call(s.a,"sp_submit_application",u,a),message="Personal essay required")
     s.x("UPDATE profile_version SET PersonalEssay=%s WHERE ApplicationID=%s","word "*401,a)
     denied(lambda:call(s.a,"sp_submit_application",u,a),message="Essay exceeds")
     s.x("UPDATE profile_version SET PersonalEssay=%s WHERE ApplicationID=%s",("word "*400).strip(),a)
@@ -988,7 +991,7 @@ def column_definitions(s):
         for col,typ,tail in re.findall(r"^    `?(\w+)`? ((?:INT|BIGINT|VARCHAR|CHAR|ENUM|TINYINT|TEXT|DATETIME|DATE|DECIMAL|VARBINARY|BINARY)(?:\([^\n]*?\))?)([^\n]*)$",body,re.M):
             expected[name,col]=(typ.split("(")[0].lower(), "NO" if "NOT NULL" in tail or "PRIMARY KEY" in tail else "YES")
     actual={(r["TABLE_NAME"],r["COLUMN_NAME"]):(r["DATA_TYPE"],r["IS_NULLABLE"]) for r in s.q("SELECT c.TABLE_NAME,c.COLUMN_NAME,c.DATA_TYPE,c.IS_NULLABLE FROM information_schema.columns c JOIN information_schema.tables t USING(TABLE_SCHEMA,TABLE_NAME) WHERE c.TABLE_SCHEMA='scholarlink' AND t.TABLE_TYPE='BASE TABLE'")}
-    equal(len(expected),195,"source parser column count")
+    equal(len(expected),197,"source parser column count")
     equal(actual,expected,"installed attribute names/types/nullability differ")
     expected_checks=set(re.findall(r"CONSTRAINT (\w+) CHECK",ddl))
     actual_checks={r["CONSTRAINT_NAME"] for r in s.q("SELECT CONSTRAINT_NAME FROM information_schema.table_constraints WHERE TABLE_SCHEMA='scholarlink' AND CONSTRAINT_TYPE='CHECK'")}
@@ -1030,6 +1033,10 @@ def positive_triggers(s):
         s.x("UPDATE application_preference SET PreferenceRank=2 WHERE PreferenceID=%s",p);s.x("DELETE FROM application_preference WHERE PreferenceID=%s",p)
         d=s.insert("INSERT INTO supporting_document(ApplicationID,DocumentType,FileReference) VALUES(%s,'Transcript',%s)",a,"phase3/"+uuid.uuid4().hex)
         s.x("UPDATE supporting_document SET DocumentType='Certificate' WHERE DocumentID=%s",d)
+        s.x("UPDATE supporting_document SET DocumentType='Other',OtherTypeName='Portfolio' WHERE DocumentID=%s",d)
+        for bad in ("OtherTypeName=NULL","OtherTypeName=' '","DocumentType='Transcript'"):
+            denied(lambda:s.x(f"UPDATE supporting_document SET {bad} WHERE DocumentID=%s",d),(3819,))
+        s.x("UPDATE supporting_document SET DocumentType='Certificate',OtherTypeName=NULL WHERE DocumentID=%s",d)
         r=s.insert("INSERT INTO applicant_reference(ApplicationID,FullName,Organization,Relationship,Email) VALUES(%s,'Synthetic','School','Teacher','test@phase3.invalid')",a)
         s.x("UPDATE applicant_reference SET FullName='Changed' WHERE ReferenceID=%s",r);s.x("DELETE FROM applicant_reference WHERE ReferenceID=%s",r)
         fixtures=[

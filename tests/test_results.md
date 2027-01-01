@@ -24,7 +24,7 @@
 | Concurrency | 8 | 8 | 0 | 0 |
 | **Total** | **160** | **160** | **0** | **0** |
 
-Inventory assertions verified 33 tables, 195 columns, 11 views (7 internal and 4 reporting), 50 stored procedures, 46 triggers and 12 explicit indexes. Seed assertions verified 1,500 applications, 4 periods, 316 issued offers and 239 accepted offers (75.63% acceptance rate).
+Inventory assertions verified 33 tables, 197 columns, 11 views (7 internal and 4 reporting), 50 stored procedures, 46 triggers and 12 explicit indexes. Seed assertions verified 1,500 applications, 4 periods, 316 issued offers and 239 accepted offers (75.63% acceptance rate).
 
 ## Reproduce the run
 

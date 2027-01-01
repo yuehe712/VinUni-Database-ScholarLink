@@ -6,7 +6,7 @@ This report records only actual execution. See test_results.md for static review
 
 | Test ID | BR/FR/NFR | Database object | Test scenario | Expected result | Actual result | Status |
 |---|---|---|---|---|---|---|
-| I01 | NFR04,NFR09 | information_schema | Object counts and names exactly match supplied core SQL | 33 tables, 195 columns, 11 views, 50 procedures, 46 triggers, 12 explicit indexes | All coded assertions passed | PASS |
+| I01 | NFR04,NFR09 | information_schema | Object counts and names exactly match supplied core SQL | 33 tables, 197 columns, 11 views, 50 procedures, 46 triggers, 12 explicit indexes | All coded assertions passed | PASS |
 | I02 | BR08,BR11,BR22,BR28,NFR09 | seed | Independent counts and acceptance rate | 1500 apps, 4 periods, 10 waitlists, 316 issued, 239 accepted, 15 approved, 75.63% | All coded assertions passed | PASS |
 | I03 | NFR02,NFR04 | security/engines | Check engine, definer/invoker and six actual identities | All tables InnoDB; views/procedures use intended security; role accounts distinct | All coded assertions passed | PASS |
 | I05 | NFR04,NFR09 | 01_schema.sql;information_schema.columns | Compare all physical columns, types, nullability, CHECK constraints | Installed column definitions and named CHECK inventory match source | All coded assertions passed | PASS |
@@ -33,7 +33,7 @@ This report records only actual execution. See test_results.md for static review
 | P02 | BR02,BR09,BR26,FR06 | sp_create_application;TR01 | Draft creation, history, duplicate intake | One profile and one initial history; duplicate denied | All coded assertions passed | PASS |
 | P03A | BR03,BR08-10,FR06 | sp_submit_application | Reject closed intake even for complete application | Draft/history unchanged | All coded assertions passed | PASS |
 | P03B | BR03,BR05,BR08-10 | sp_submit_application | Open admission window (actual or explicitly simulated); missing CV and valid submit | Missing CV denied; complete application submitted and assigned | All coded assertions passed; Actual workflow date 2027-01-01 (UTC+07:00) | PASS |
-| P03C | BR03,BR05,BR08-10 | sp_submit_application | Test missing identity, excessive essay, nonconsecutive rank and missing mandatory documents | Every invalid submission remains Draft; no history side effects | All coded assertions passed | PASS |
+| P03C | BR03,BR05,BR08-10 | sp_submit_application | Test missing identity, missing or excessive essay, nonconsecutive rank and missing mandatory documents | Every invalid submission remains Draft; no history side effects | All coded assertions passed | PASS |
 | P04 | BR04,BR11,BR26 | sp_withdraw_application | Owner withdraws draft; wrong owner/repeat denied | Withdrawn terminal and one transition | All coded assertions passed | PASS |
 | P05 | BR11,BR12 | sp_start_review | Wrong assignee denied; assigned starts review | UnderReview, audit row once | All coded assertions passed | PASS |
 | P06 | BR05,BR06,BR12,FR10 | sp_verify_document | Invalid reviewer/rejection reason; verify mandatory document | Correct actor/time, repeat denied | All coded assertions passed | PASS |
