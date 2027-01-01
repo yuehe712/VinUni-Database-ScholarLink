@@ -2,13 +2,13 @@
 
 ## Acceptance result
 
-**PASS — all 160 executed cases passed on the disposable MySQL instance on 2026-12-31.** No failures or skips remained. This is evidence of the assertions tested, not a certification of exhaustive database correctness or web readiness.
+**PASS — all 160 executed cases passed on the disposable MySQL instance on 2027-01-01.** No failures or skips remained. This is evidence of the assertions tested, not a certification of exhaustive database correctness or web readiness.
 
 - Test harness revision: `30afceba8e57ce922a4c4b14595f94da3f7cd161`, updated on 2026-12-31 for the October 15–August 15 calendar.
 - Environment: MySQL 8.0.46, disposable server, Vietnam workflow timezone UTC+07:00, six distinct database role connections.
 - [SQL constraints and referential integrity execution evidence](phase3_constraints_run.md): 38/38 PASS.
 - [Python execution evidence](phase3_run.md): 122/122 PASS.
-- Execution evidence comes from a rerun after the calendar update; it replaces the 2026-12-29 run. No database core files were modified by the test corrections.
+- Execution evidence comes from a rerun on 2027-01-01, after 135 open seed cases moved from 2026-2027 to 2027-2028; it replaces the 2026-12-31 run. No database core files were modified by the test corrections.
 
 | Test group | Executed | PASS | FAIL | SKIP |
 |---|---:|---:|---:|---:|
@@ -64,7 +64,7 @@ The SQL fixtures roll back. The Python suite commits synthetic fixtures; a fresh
 ## Test corrections and coverage limitations
 
 - I01: corrected the security-procedure inventory regex. P12: duplicate offer correctly raises error 1062, with original offer, awards and history verified unchanged. S05: the invalid sort input fits VARCHAR(20) and reaches the intended procedure validation.
-- P03B and C04B: positive submissions use the actual date when it falls inside the window (2026-12-31 in this run); otherwise they use explicit session-clock simulation (January 15) on a disposable server with `--sysdate-is-now`. This preserves the annual October 15–August 15 constraints and uses independent role connections for the concurrent test. A simulated date is controlled-clock evidence, not a real-calendar production test. Outside the two cases no session clock is frozen; the server option still gives SYSDATE the statement-time semantics of NOW.
+- P03B and C04B: positive submissions use the actual date when it falls inside the window (2027-01-01 in this run); otherwise they use explicit session-clock simulation (January 15) on a disposable server with `--sysdate-is-now`. This preserves the annual October 15–August 15 constraints and uses independent role connections for the concurrent test. A simulated date is controlled-clock evidence, not a real-calendar production test. Outside the two cases no session clock is frozen; the server option still gives SYSDATE the statement-time semantics of NOW.
 - The last-slot allocation race, duplicate submission, expiry, withdrawal, reset token, capacity reduction and transaction rollback assertions passed. The concurrency tests sample concurrent behavior, not every possible lock interleaving or exact deadline boundary.
 - Core scope is SQL 00–08, not the web adapter. Service authentication, authenticated actor binding, end-to-end password processing, TLS in deployment, email, file upload, performance and UI testing remain separate. Direct owner fixtures are not normal applicant/admin actions.
 - Earlier static review highlighted ERD/README inconsistencies and possible backend setup, identity digest/signature and admission-round adapter mismatches. These are historical review findings, not newly confirmed runtime defects; verify the current backend and documentation before integration.

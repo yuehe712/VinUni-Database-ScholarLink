@@ -1,6 +1,6 @@
 # ScholarLink Phase 3 execution evidence
 
-Environment: MySQL 8.0.46-0ubuntu0.24.04.6; server date 2026-12-31; workflow UTC+07:00; separate role connections; scoped submission-clock opt-in: True
+Environment: MySQL 8.0.46-0ubuntu0.24.04.6; server date 2027-01-01; workflow UTC+07:00; separate role connections; scoped submission-clock opt-in: True
 
 This report records only actual execution. See test_results.md for static review, coverage limitations and setup.
 
@@ -32,7 +32,7 @@ This report records only actual execution. See test_results.md for static review
 | P01 | BR01,FR01 | sp_create_account;sec_register | Register applicant, reject malformed/duplicate requests | Matching subtype and no duplicate | All coded assertions passed | PASS |
 | P02 | BR02,BR09,BR26,FR06 | sp_create_application;TR01 | Draft creation, history, duplicate intake | One profile and one initial history; duplicate denied | All coded assertions passed | PASS |
 | P03A | BR03,BR08-10,FR06 | sp_submit_application | Reject closed intake even for complete application | Draft/history unchanged | All coded assertions passed | PASS |
-| P03B | BR03,BR05,BR08-10 | sp_submit_application | Open admission window (actual or explicitly simulated); missing CV and valid submit | Missing CV denied; complete application submitted and assigned | All coded assertions passed; Actual workflow date 2026-12-31 (UTC+07:00) | PASS |
+| P03B | BR03,BR05,BR08-10 | sp_submit_application | Open admission window (actual or explicitly simulated); missing CV and valid submit | Missing CV denied; complete application submitted and assigned | All coded assertions passed; Actual workflow date 2027-01-01 (UTC+07:00) | PASS |
 | P03C | BR03,BR05,BR08-10 | sp_submit_application | Test missing identity, excessive essay, nonconsecutive rank and missing mandatory documents | Every invalid submission remains Draft; no history side effects | All coded assertions passed | PASS |
 | P04 | BR04,BR11,BR26 | sp_withdraw_application | Owner withdraws draft; wrong owner/repeat denied | Withdrawn terminal and one transition | All coded assertions passed | PASS |
 | P05 | BR11,BR12 | sp_start_review | Wrong assignee denied; assigned starts review | UnderReview, audit row once | All coded assertions passed | PASS |
@@ -122,7 +122,7 @@ This report records only actual execution. See test_results.md for static review
 | C02 | BR22-24,NFR05 | sp_respond_to_offer;sp_expire_offers | Race acceptance and worker at already-passed deadline | Expired, no response or active commitment | All coded assertions passed | PASS |
 | C03 | BR11,BR20,BR24 | sp_issue_offer;sp_withdraw_application | Race issuance and owner withdrawal on Approved offer | One transition wins; no issued offer on Withdrawn case | All coded assertions passed | PASS |
 | C04A | BR09,BR24 | sp_create_application | Concurrent duplicate annual application creation | One application, one profile, one history | All coded assertions passed | PASS |
-| C04B | BR08-10,BR24 | sp_submit_application | Concurrent duplicate submission on one complete draft during an actual or simulated open window | Exactly one submitted transition | All coded assertions passed; Actual workflow date 2026-12-31 (UTC+07:00) | PASS |
+| C04B | BR08-10,BR24 | sp_submit_application | Concurrent duplicate submission on one complete draft during an actual or simulated open window | Exactly one submitted transition | All coded assertions passed; Actual workflow date 2027-01-01 (UTC+07:00) | PASS |
 | C05 | BR12,BR19,BR24 | sp_reassign_application;sp_approve_offer | Race reassignment and approval after final Pass | Reassignment denied; original actor approves | All coded assertions passed | PASS |
 | C06 | BR21-24,NFR05 | sp_set_slot_capacity;sp_issue_offer | Race reduction to zero with issue for final slot | Either issue or reduction succeeds; no overcommit | All coded assertions passed | PASS |
 | C07 | BR29,BR30,BR24 | sec_redeem_reset | Concurrent redemption of same reset token | One committed reset, one used token and audit event | All coded assertions passed | PASS |

@@ -338,7 +338,7 @@ def seed(s):
         ("SELECT COUNT(*) FROM admission_offer WHERE OfferStatus='Approved' AND IssuedAt IS NULL",15),
         ("SELECT COUNT(*) FROM application a LEFT JOIN profile_version p USING(ApplicationID) WHERE p.ApplicationID IS NULL",0),
         ("SELECT COUNT(*) FROM admission_offer o JOIN scholarship_award w USING(OfferID) JOIN award_slot l USING(ScholarshipAwardID) WHERE o.OfferStatus='Approved'",0),
-        ("SELECT COUNT(*) FROM (SELECT AdmissionPeriodID FROM application GROUP BY AdmissionPeriodID HAVING COUNT(*)<>500) x",0)]:
+        ("SELECT COUNT(*) FROM (SELECT AdmissionPeriodID p,COUNT(*) n FROM application GROUP BY AdmissionPeriodID) x WHERE (p,n) IN ((1,500),(2,500),(3,365),(4,135))",4)]:
         equal(s.s(sql),n,"seed count mismatch: "+sql)
     equal(s.s("SELECT ROUND(100*SUM(OfferStatus='Accepted')/SUM(IssuedAt IS NOT NULL),2) FROM admission_offer"),decimal.Decimal("75.63"))
 @test("I03","NFR02,NFR04","security/engines","Check engine, definer/invoker and six actual identities","All tables InnoDB; views/procedures use intended security; role accounts distinct")
