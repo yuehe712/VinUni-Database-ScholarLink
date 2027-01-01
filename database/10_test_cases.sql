@@ -33,11 +33,11 @@ WITH pending AS (
     UNION ALL SELECT 'Subsidy only',COUNT(*),16 FROM vw_admission_offer_summary
         WHERE AwardCount=0 AND ApprovedDiscountPercent=35 AND BaseDiscountPercent=35
     UNION ALL SELECT 'Discount errors',COUNT(*),0 FROM vw_admission_offer_summary WHERE DiscountCheckStatus<>'Valid'
-    UNION ALL SELECT 'Allocations',COUNT(*),24 FROM vw_scholarship_slot_availability
-    UNION ALL SELECT 'Max slots',SUM(MaxSlots),192 FROM vw_scholarship_slot_availability
+    UNION ALL SELECT 'Allocations',COUNT(*),32 FROM vw_scholarship_slot_availability
+    UNION ALL SELECT 'Max slots',SUM(MaxSlots),232 FROM vw_scholarship_slot_availability
     UNION ALL SELECT 'Reserved',SUM(ReservedSlots),5 FROM vw_scholarship_slot_availability
     UNION ALL SELECT 'Consumed',SUM(ConsumedSlots),20 FROM vw_scholarship_slot_availability
-    UNION ALL SELECT 'Available',SUM(AvailableSlots),167 FROM vw_scholarship_slot_availability
+    UNION ALL SELECT 'Available',SUM(AvailableSlots),207 FROM vw_scholarship_slot_availability
     UNION ALL SELECT 'Capacity violations',COUNT(*),0 FROM vw_scholarship_slot_availability
         WHERE AvailableSlots<0 OR MaxSlots<>ReservedSlots+ConsumedSlots+AvailableSlots
     UNION ALL SELECT 'Incorrect award links',COUNT(*),0
@@ -73,6 +73,9 @@ WITH pending AS (
         WHERE (o.OfferStatus='Approved' AND a.Status<>'Interview') OR (o.OfferStatus<>'Approved' AND a.Status<>'Offered')
     UNION ALL SELECT 'Submissions outside period',COUNT(*),0 FROM application a JOIN admission_period y USING(AdmissionPeriodID)
         WHERE DATE(a.SubmittedAt) NOT BETWEEN y.OpeningDate AND y.ClosingDate
+    UNION ALL SELECT 'Open cases in a closed period',COUNT(*),0 FROM application a JOIN admission_period y USING(AdmissionPeriodID)
+        LEFT JOIN admission_offer o USING(ApplicationID) WHERE y.Status='Closed' AND a.SubmittedAt IS NOT NULL
+        AND (a.Status IN ('Submitted','UnderReview','Interview') OR o.OfferStatus IN ('Approved','Issued'))
     UNION ALL SELECT 'Rejections before failed interview',COUNT(*),0 FROM application_status_history h JOIN interview i USING(ApplicationID)
         WHERE h.NewStatus='Rejected' AND i.Outcome='Fail' AND h.ChangedAt<i.RecordedAt
     UNION ALL SELECT 'Pending documents',COUNT(*),303 FROM vw_verification_queue WHERE ItemType='Document'
@@ -90,7 +93,7 @@ WITH pending AS (
     UNION ALL SELECT 'Wrong final event',COUNT(*),0 FROM timeline t JOIN application a USING(ApplicationID)
         WHERE t.NextID IS NULL AND (t.NewStatus<>a.Status OR t.ChangedAt<>a.LastChangedAt OR t.ChangedBy<>a.LastChangedBy)
     -- BR08 permits offers after closing.
-    UNION ALL SELECT 'Issue after close in this fixture',COUNT(*),23 FROM admission_offer o JOIN application a USING(ApplicationID)
+    UNION ALL SELECT 'Issue after close in this fixture',COUNT(*),3 FROM admission_offer o JOIN application a USING(ApplicationID)
         JOIN admission_period y USING(AdmissionPeriodID) WHERE DATE(o.IssuedAt)>y.ClosingDate
     UNION ALL SELECT 'Invalid offer timing',COUNT(*),0 FROM admission_offer
         WHERE RespondedAt<IssuedAt OR RespondedAt>ResponseDeadline OR ExpiredAt<ResponseDeadline OR DiscountAppliedAt<RespondedAt
