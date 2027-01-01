@@ -344,6 +344,11 @@ def prepare(db, user, data):
     revision(data, meta["Revision"])
     value = clean_draft(json.loads(meta["DraftData"]), file_map(db, aid))
     complete(value)
+    for m in value["prefs"]:
+        need(
+            one(db, "SELECT MajorID FROM major WHERE MajorID=%s", (m,)),
+            "The selected major does not exist.",
+        )
     p = value["profile"]
     settle_tests(p)
     # Locks held throughout the relational write. A later edit clears Prepared.

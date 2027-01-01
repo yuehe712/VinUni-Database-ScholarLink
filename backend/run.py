@@ -50,7 +50,7 @@ def create_app(config=None, service=None, *, upload_mb=5):
                 service.deny()
                 return jsonify(message="Access denied or invalid stage."), 403
             return jsonify(message=msg), 409
-        if code in (1062, 1451, 1452, 3819, 1406, 1264, 1265):
+        if code in (1062, 1216, 1217, 1451, 1452, 3819, 1406, 1264, 1265):
             return (
                 jsonify(
                     message="This record already exists, is not valid or is used by other data, so nothing was changed."
