@@ -96,7 +96,7 @@ Security audit previously labelled FR14 in the repository is covered by FR11, NF
 
 **BR07** — Academic structure. Each major belongs to exactly one college. A major can appear in multiple intakes. Each intake–major pair occurs once.
 
-**BR08** — Calendar. Each academic year has exactly one ADMISSION_PERIOD, no admission rounds, and one submission window. For AcademicYear YYYY–YYYY+1 the inclusive OpeningDate and ClosingDate are October 15 of YYYY−1 and August 15 of YYYY. Submit only when the period is Open and DATE(SubmittedAt) falls within the inclusive bounds, using Vietnam local time. Review, interview scheduling, scholarship evaluation and offer issuance may continue after closing. Each application retains its own annual profile snapshot.
+**BR08** — Calendar. Each academic year has exactly one ADMISSION_PERIOD, no admission rounds, and one submission window. For AcademicYear YYYY–YYYY+1 the inclusive OpeningDate and ClosingDate are October 15 of YYYY−1 and August 15 of YYYY. The intake opens and closes automatically on these dates: Planned means before OpeningDate and Open means within the window, whichever of the two is stored; an administrator chooses Closed to end it early. Submit only when the period is Open and DATE(SubmittedAt) falls within the inclusive bounds, using Vietnam local time. Review, interview scheduling, scholarship evaluation and offer issuance may continue after closing. Each application retains its own annual profile snapshot.
 
 **BR09** — Preferences. Permit one application at most per applicant and period, including drafts. A draft may list zero to three majors. Submission requires one to three distinct available majors ranked consecutively from 1. Ranks 1 and 3 alone are invalid.
 
