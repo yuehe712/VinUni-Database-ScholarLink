@@ -1,6 +1,6 @@
 # ScholarLink — Data Dictionary
 
-MySQL 8.0.18+ | InnoDB | utf8mb4 | **33 tables, 195 columns**
+MySQL 8.0.18+ | InnoDB | utf8mb4 | **33 tables, 197 columns**
 
 Source: the accompanying 01_schema.sql, latest update on 29 December 2026 and the existing repository dictionary. PK = primary key, FK = foreign key, UQ = unique key, AUTO = auto increment. A dash means no explicit DEFAULT clause; nullable columns without one use MySQL's implicit NULL default. Composite keys are listed as named groups in the constraints below. Unless otherwise stated foreign keys use MySQL's default restrictive (NO ACTION/RESTRICT) update/delete behavior. All declared table constraints are reproduced verbatim in meaning, with whitespace normalized.
 
@@ -255,7 +255,7 @@ Historical personal-profile snapshot for exactly one application, including stru
 | PermanentStreetAddress | `VARCHAR(255)` | Yes | — | — | permanent address — street address |
 | Ethnicity | `VARCHAR(50)` | Yes | — | — | Ethnicity (sensitive) |
 | Religion | `VARCHAR(50)` | Yes | — | — | Religion (sensitive) |
-| PersonalEssay | `TEXT` | Yes | — | — | Personal essay |
+| PersonalEssay | `TEXT` | Yes | — | — | Personal essay; required at submission, at most 400 words |
 
 **Table constraints**
 
@@ -489,7 +489,8 @@ Uploaded file metadata and verification.
 |---|---|---|---|---|---|
 | DocumentID | `INT` | No | — | PK, AUTO | Document |
 | ApplicationID | `INT` | No | — | FK → profile_version.ApplicationID | Application |
-| DocumentType | `ENUM('Transcript','Certificate','TestScore','ActivityProof','IdentityDocument','CV')` | No | — | — | Evidence kind; one CV and one IdentityDocument required when submitted |
+| DocumentType | `ENUM('Transcript','Certificate','TestScore','ActivityProof','IdentityDocument','CV','Other')` | No | — | — | Evidence kind; one CV and one IdentityDocument required when submitted |
+| OtherTypeName | `VARCHAR(80)` | Yes | — | — | Type entered by the applicant; required only when DocumentType is Other |
 | FileReference | `VARCHAR(255)` | No | — | UQ | Path or key of the stored file |
 | UploadedAt | `DATETIME` | No | CURRENT_TIMESTAMP | — | Upload time |
 | VerifiedBy | `INT` | Yes | — | FK → administrator.UserID | Admin who verified or rejected |
@@ -505,6 +506,8 @@ Uploaded file metadata and verification.
 - `CONSTRAINT ck_supporting_document_1 CHECK ((VerificationStatus = 'Pending') = (VerifiedAt IS NULL))`
 - `CONSTRAINT ck_supporting_document_2 CHECK ((VerificationStatus = 'Pending') = (VerifiedBy IS NULL))`
 - `CONSTRAINT ck_supporting_document_3 CHECK ((VerificationStatus = 'Rejected') = (RejectionReason IS NOT NULL))`
+- `CONSTRAINT ck_supporting_document_4 CHECK ((DocumentType = 'Other') = (OtherTypeName IS NOT NULL))`
+- `CONSTRAINT ck_supporting_document_5 CHECK (TRIM(OtherTypeName) <> '')`
 
 Inline primary key and AUTO_INCREMENT declarations appear in the column table above.
 
@@ -607,14 +610,15 @@ Inline primary key and AUTO_INCREMENT declarations appear in the column table ab
 
 ## standardized_test_result
 
-IELTS, SAT and similar results.
+IELTS, TOEFL, SAT, ACT and other test results.
 
 | Column | Type | Nullable | Default | Key | Description |
 |---|---|---|---|---|---|
 | TestResultID | `INT` | No | — | PK, AUTO | Test result |
 | ApplicationID | `INT` | No | — | FK → profile_version.ApplicationID | Application |
-| TestName | `ENUM('IELTS','TOEFL','SAT','ACT')` | No | — | — | Test name |
+| TestName | `VARCHAR(80)` | No | — | — | IELTS, TOEFL, SAT, ACT or the name of another test |
 | ScoreOrLevel | `VARCHAR(20)` | No | — | — | Score or level as text |
+| ScoreScale | `DECIMAL(7,2)` | Yes | — | — | Highest score of the test, if given; greater than 0 |
 | ObtainedDate | `DATE` | No | — | — | Date obtained |
 | ExpirationDate | `DATE` | Yes | — | — | Expiry date, if any; cannot precede ObtainedDate |
 
@@ -622,6 +626,8 @@ IELTS, SAT and similar results.
 
 - `CONSTRAINT fk_standardized_test_result_ApplicationID FOREIGN KEY (ApplicationID) REFERENCES profile_version (ApplicationID)`
 - `CONSTRAINT ck_standardized_test_result_1 CHECK (ExpirationDate IS NULL OR ExpirationDate >= ObtainedDate)`
+- `CONSTRAINT ck_standardized_test_result_2 CHECK (TRIM(TestName) <> '')`
+- `CONSTRAINT ck_standardized_test_result_3 CHECK (ScoreScale IS NULL OR ScoreScale > 0)`
 
 Inline primary key and AUTO_INCREMENT declarations appear in the column table above.
 
