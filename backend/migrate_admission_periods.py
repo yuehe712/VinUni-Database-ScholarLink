@@ -24,6 +24,7 @@ FILES = ("05_procedures.sql", "07_security.sql")
 # A procedure added after the first release copies the definer and grants of one with the same audience.
 SIBLING = {
     "sp_cancel_approval": "sp_issue_offer",
+    "sp_evaluate_preference": "sp_approve_offer",
     "sec_create_admin": "sec_log_event",
 }
 TRIGGER = "trg_application_before_update"
@@ -76,6 +77,31 @@ def migrate_with_trigger_lifted(cur, error):
             )
         execute(cur, "SET SESSION sql_mode=%s", (row["sql_mode"],))
         execute(cur, ddl)
+
+
+def add_evaluations(cur):
+    """BR20: add the evaluation columns once, fill them from existing offers, then install their triggers."""
+    if execute(cur, "SHOW COLUMNS FROM application_preference LIKE 'EvaluationStatus'")[0]:
+        return
+    ddl = (SQL / "01_schema.sql").read_text(encoding="utf8").split("CREATE TABLE `application_preference`")[1].split(";")[0]
+    parts = re.findall(r"^    (Evaluat\w+ .*?),$", ddl, re.M) + [
+        re.search(rf"CONSTRAINT {name} .*?\)(?=,\n|\n\))", ddl, re.S)[0]
+        for name in ("fk_application_preference_EvaluatedBy", "ck_application_preference_evaluation")
+    ]
+    triggers = {}
+    for q in statements((SQL / "06_triggers.sql").read_text(encoding="utf8")):
+        m = re.match(r"CREATE TRIGGER (trg_application_preference_before_(?:insert|update))\s", q)
+        if m:
+            old = execute(cur, "SELECT DEFINER definer FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() AND TRIGGER_NAME=%s", (m[1],))[0]
+            user, _, host = old[0]["definer"].rpartition("@")
+            triggers[m[1]] = q.replace("CREATE ", f"CREATE DEFINER='{user}'@'{host}' ", 1)
+    fill = next(q for q in statements((SQL / "02_seed_data.sql").read_text(encoding="utf8")) if q.startswith("UPDATE application_preference f"))
+    for name in triggers:
+        execute(cur, f"DROP TRIGGER {name}")
+    execute(cur, "ALTER TABLE application_preference " + ", ".join("ADD " + p for p in parts))
+    execute(cur, fill)
+    for q in triggers.values():
+        execute(cur, q)
 
 
 def refresh_routines(cur, database):
@@ -135,6 +161,7 @@ def run(cnx, database, output):
             results = migrate(cur)
         except mysql.connector.Error as exc:
             results = migrate_with_trigger_lifted(cur, exc)
+        add_evaluations(cur)
         refresh_routines(cur, database)
     outside = [r for rows in results for r in rows if "RecordedIntake" in r]
     for rows in results:

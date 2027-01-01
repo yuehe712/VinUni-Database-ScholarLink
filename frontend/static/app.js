@@ -224,6 +224,7 @@ async function submitForm(form){
  if(k==='reassign'){await change(k,{id,newAdmin:+v.newAdmin},'Application reassigned');return}
  if(k==='schedule')await change(k,{id,when:v.when+':00'});
  if(k==='result')await change(k,{id,result:v.result});
+ if(k==='evaluate')await change(k,{id,major:+v.major,decision:v.decision,reason:v.reason.trim()},'Decision recorded');
  if(k==='approve')scholarshipRate([+v.merit,...data.getAll('awards').map(Number)].filter(Boolean).map(scholarship));
  if(k==='approve')await change(k,{id,major:+v.major,awards:[+v.merit,...data.getAll('awards').map(Number)].filter(Boolean),confirmed:!!v.confirmed},'Terms approved');
  if(k==='issue')await change(k,{id,offer:activeCase().offer.id,},'Offer issued');
@@ -260,7 +261,6 @@ document.addEventListener('change',e=>run(async()=>{
   }
   filters[t.name]=t.value;pageNum=1;render();return;
  }
- if(t.id==='admitMajor'){$('#casebody').innerHTML=awardForm(activeCase(),+t.value);return}
  if(t.name==='merit'||t.name==='awards'){
    const f=new FormData(t.form);
    $('#total').textContent=scholarshipRate([+f.get('merit'),...f.getAll('awards').map(Number)].filter(Boolean).map(scholarship))+'%';return;

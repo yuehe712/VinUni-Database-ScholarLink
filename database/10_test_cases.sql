@@ -69,6 +69,9 @@ WITH pending AS (
             AND h.NewStatus=a.Status AND h.ChangedAt=a.LastChangedAt AND h.ChangedBy=a.LastChangedBy)
     UNION ALL SELECT 'Offer approval before interview pass',COUNT(*),0 FROM admission_offer o
         JOIN interview i USING(ApplicationID) WHERE i.Outcome<>'Pass' OR i.RecordedAt>o.ApprovedAt
+    UNION ALL SELECT 'Offer outside the first eligible preference',COUNT(*),0 FROM admission_offer o JOIN application_preference s USING(PreferenceID)
+        JOIN application_preference f ON f.ApplicationID=o.ApplicationID
+        WHERE f.EvaluationStatus<>CASE WHEN f.PreferenceRank<s.PreferenceRank THEN 'Ineligible' WHEN f.PreferenceRank=s.PreferenceRank THEN 'Eligible' ELSE 'Pending' END
     UNION ALL SELECT 'Offer lifecycle application mismatch',COUNT(*),0 FROM admission_offer o JOIN application a USING(ApplicationID)
         WHERE (o.OfferStatus='Approved' AND a.Status<>'Interview') OR (o.OfferStatus<>'Approved' AND a.Status<>'Offered')
     UNION ALL SELECT 'Submissions outside period',COUNT(*),0 FROM application a JOIN admission_period y USING(AdmissionPeriodID)

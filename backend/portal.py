@@ -20,6 +20,7 @@ ADMIN = {
     "schedule",
     "reject",
     "result",
+    "evaluate",
     "approve",
     "issue",
     "cancelApproval",

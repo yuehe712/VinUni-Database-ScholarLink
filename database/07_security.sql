@@ -278,7 +278,7 @@ BEGIN
     SELECT * FROM vw_application_summary WHERE ApplicationID=p_app;
     SELECT * FROM profile_version WHERE ApplicationID=p_app;
     SELECT g.GuardianType,v.* FROM guardian_version v JOIN guardian g USING(GuardianID) WHERE v.ApplicationID=p_app;
-    SELECT * FROM application_preference WHERE ApplicationID=p_app ORDER BY PreferenceRank;
+    SELECT PreferenceID,ApplicationID,MajorID,PreferenceRank FROM application_preference WHERE ApplicationID=p_app ORDER BY PreferenceRank;
     SELECT * FROM academic_record WHERE ApplicationID=p_app;
     SELECT * FROM extracurricular_activity WHERE ApplicationID=p_app;
     SELECT * FROM award_and_honor WHERE ApplicationID=p_app;
@@ -294,6 +294,7 @@ BEGIN
         SELECT * FROM application_status_history WHERE ApplicationID=p_app ORDER BY ChangedAt,HistoryID;
         SELECT * FROM interview WHERE ApplicationID=p_app;
         SELECT * FROM admission_offer WHERE ApplicationID=p_app;
+        SELECT * FROM application_preference WHERE ApplicationID=p_app ORDER BY PreferenceRank;
     END IF;
     COMMIT;
 END$$
@@ -401,6 +402,7 @@ GRANT EXECUTE ON PROCEDURE scholarlink.sec_admin_identity TO 'scholarlink_admin'
 GRANT EXECUTE ON PROCEDURE scholarlink.sec_admin_queue TO 'scholarlink_admin'@'localhost';
 GRANT EXECUTE ON PROCEDURE scholarlink.sec_session_status TO 'scholarlink_admin'@'localhost';
 GRANT EXECUTE ON PROCEDURE scholarlink.sp_apply_discount TO 'scholarlink_admin'@'localhost';
+GRANT EXECUTE ON PROCEDURE scholarlink.sp_evaluate_preference TO 'scholarlink_admin'@'localhost';
 GRANT EXECUTE ON PROCEDURE scholarlink.sp_approve_offer TO 'scholarlink_admin'@'localhost';
 GRANT EXECUTE ON PROCEDURE scholarlink.sp_cancel_approval TO 'scholarlink_admin'@'localhost';
 GRANT EXECUTE ON PROCEDURE scholarlink.sp_issue_offer TO 'scholarlink_admin'@'localhost';

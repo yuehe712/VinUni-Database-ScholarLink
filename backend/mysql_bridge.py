@@ -180,6 +180,7 @@ def execute_workflow(cnx, user, action, data, *, preference_id=None, slot_key=No
         "reject",
         "schedule",
         "result",
+        "evaluate",
         "approve",
         "issue",
         "cancelApproval",
@@ -230,6 +231,9 @@ def execute_workflow(cnx, user, action, data, *, preference_id=None, slot_key=No
                 else "sp_verify_document"
             )
             args.extend([_id(data["item"]), data["decision"], data.get("reason")])
+        elif action == "evaluate":
+            procedure = "sp_evaluate_preference"
+            args.extend([_id(preference_id), data["decision"], data["reason"]])
         elif action == "approve":
             if data.get("confirmed") is not True or not isinstance(
                 data.get("awards"), list

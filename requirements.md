@@ -131,7 +131,7 @@ Security audit previously labelled FR14 in the repository is covered by FR11, NF
 
 ### 4.4 Offers and capacity
 
-**BR20** — Offer uniqueness. Issue at most one offer per application even after decline or expiry. Select exactly one ranked preference of that application, considering rank; its major determines the college. Record IssuedBy and IssuedAt; set ResponseDeadline = DATE_ADD(IssuedAt, INTERVAL 14 DAY) automatically. Approved offers are unissued; issue actor/time and response deadline are NULL until issuance.
+**BR20** — Offer uniqueness. Issue at most one offer per application even after decline or expiry. After Interview Pass, the assigned administrator evaluates the ranked preferences in order and records Eligible or Ineligible with a reason; each decision is final. Only the first eligible preference may receive the offer, and its major determines the college. If every preference is ineligible, the application is rejected. Record IssuedBy and IssuedAt; set ResponseDeadline = DATE_ADD(IssuedAt, INTERVAL 14 DAY) automatically. Approved offers are unissued; issue actor/time and response deadline are NULL until issuance.
 
 **BR21** — Annual allocation. Set a nonnegative integer MaxSlots per college, scholarship configuration and admission period. Establish a new allocation each year without carryover. Limited awards require a matching allocation. Unlimited awards and the 35% subsidy use no slot.
 

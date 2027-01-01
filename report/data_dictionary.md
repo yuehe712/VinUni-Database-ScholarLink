@@ -1,6 +1,6 @@
 # ScholarLink — Data Dictionary
 
-MySQL 8.0.18+ | InnoDB | utf8mb4 | **33 tables, 197 columns**
+MySQL 8.0.18+ | InnoDB | utf8mb4 | **33 tables, 201 columns**
 
 Source: the accompanying 01_schema.sql, latest update on 29 December 2026 and the existing repository dictionary. PK = primary key, FK = foreign key, UQ = unique key, AUTO = auto increment. A dash means no explicit DEFAULT clause; nullable columns without one use MySQL's implicit NULL default. Composite keys are listed as named groups in the constraints below. Unless otherwise stated foreign keys use MySQL's default restrictive (NO ACTION/RESTRICT) update/delete behavior. All declared table constraints are reproduced verbatim in meaning, with whitespace normalized.
 
@@ -289,7 +289,7 @@ Guardian details as submitted with one application.
 
 ## application_preference
 
-Ranked major choices (1–3).
+Ranked major choices (1–3) and the admission decision on each.
 
 | Column | Type | Nullable | Default | Key | Description |
 |---|---|---|---|---|---|
@@ -297,6 +297,10 @@ Ranked major choices (1–3).
 | ApplicationID | `INT` | No | — | FK → application.ApplicationID, UQ (uk_application_preference_1), UQ (uk_application_preference_2), UQ (uk_application_preference_3) | Application |
 | MajorID | `INT` | No | — | FK → major.MajorID, UQ (uk_application_preference_1) | Major |
 | PreferenceRank | `TINYINT` | No | — | UQ (uk_application_preference_2) | 1 = first choice |
+| EvaluationStatus | `ENUM('Pending','Eligible','Ineligible')` | No | 'Pending' | — | Admission decision, recorded in rank order |
+| EvaluationReason | `VARCHAR(500)` | Yes | — | — | Reason for the decision |
+| EvaluatedBy | `INT` | Yes | — | FK → administrator.UserID | Administrator who decided |
+| EvaluatedAt | `DATETIME` | Yes | — | — | Decision time |
 
 **Table constraints**
 
@@ -305,7 +309,9 @@ Ranked major choices (1–3).
 - `CONSTRAINT uk_application_preference_1 UNIQUE (ApplicationID, MajorID)`
 - `CONSTRAINT uk_application_preference_2 UNIQUE (ApplicationID, PreferenceRank)`
 - `CONSTRAINT uk_application_preference_3 UNIQUE (PreferenceID, ApplicationID)`
+- `CONSTRAINT fk_application_preference_EvaluatedBy FOREIGN KEY (EvaluatedBy) REFERENCES administrator (UserID)`
 - `CONSTRAINT ck_application_preference_1 CHECK (PreferenceRank BETWEEN 1 AND 3)`
+- `CONSTRAINT ck_application_preference_evaluation CHECK ( (EvaluationStatus='Pending' AND EvaluationReason IS NULL AND EvaluatedBy IS NULL AND EvaluatedAt IS NULL) OR (EvaluationStatus IN ('Eligible','Ineligible') AND EvaluationReason IS NOT NULL AND TRIM(EvaluationReason)<>'' AND EvaluatedBy IS NOT NULL AND EvaluatedAt IS NOT NULL) )`
 
 Inline primary key and AUTO_INCREMENT declarations appear in the column table above.
 

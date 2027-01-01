@@ -272,9 +272,12 @@ BEGIN
     IF NOT (v_state <=> 'Draft') THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Application is not editable';
     END IF;
+    IF NEW.EvaluationStatus<>'Pending' THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'New preferences must be Pending';
+    END IF;
 END$$
 
--- TR12 | BR02-03, BR06, BR09, BR27
+-- TR12 | BR02-03, BR06, BR09, BR20, BR27
 DROP TRIGGER IF EXISTS trg_application_preference_before_update$$
 CREATE TRIGGER trg_application_preference_before_update
 BEFORE UPDATE ON `application_preference`
@@ -286,7 +289,13 @@ BEGIN
     END IF;
     SELECT Status INTO v_state FROM application
     WHERE ApplicationID=NEW.ApplicationID FOR UPDATE;
-    IF NOT (v_state <=> 'Draft') THEN
+    -- BR20: after submission only one final evaluation may be recorded, never a rank or major change.
+    IF NOT COALESCE((v_state='Draft' AND NEW.EvaluationStatus='Pending')
+        OR (v_state='Interview' AND OLD.EvaluationStatus='Pending' AND NEW.EvaluationStatus<>'Pending'
+            AND NEW.PreferenceID=OLD.PreferenceID AND NEW.MajorID=OLD.MajorID
+            AND NEW.PreferenceRank=OLD.PreferenceRank
+            AND EXISTS(SELECT 1 FROM interview WHERE ApplicationID=NEW.ApplicationID
+                       AND Outcome='Pass' AND RecordedBy=NEW.EvaluatedBy)), FALSE) THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Application is not editable';
     END IF;
 END$$

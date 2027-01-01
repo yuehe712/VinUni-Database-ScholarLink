@@ -36,6 +36,9 @@ def workflow_input(action, data):
             data["reason"] = None
     if action == "result":
         enum(data.get("result"), ["Waitlist", "Fail", "Pass"])
+    if action == "evaluate":
+        enum(data.get("decision"), ("Eligible", "Ineligible"))
+        data["reason"] = string(data.get("reason"), 500)
     if action == "respond":
         enum(data.get("response"), ["Accept", "Decline"])
     if action == "approve":
@@ -231,7 +234,7 @@ class Service(Auth):
             if action == "submit":
                 with session_db(self.config, "applicant") as db:
                     profiles.prepare(db, user, data)
-            if action == "approve":
+            if action in ("evaluate", "approve"):
                 with session_db(self.config, "admin") as db:
                     x = one(
                         db,

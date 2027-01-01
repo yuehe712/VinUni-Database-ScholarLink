@@ -99,6 +99,7 @@ function historyView(a){
  const o=a.offer;
  const events=a.history.map(h=>[h.at,[titleOf(h.from),titleOf(h.to)].filter(Boolean).join(' → '),h.by,h.reason]);
  if(a.recorded)events.push([a.recorded,titleOf(a.outcome),a.recordedBy||'Admissions team']);
+ for(const e of a.evaluations||[])events.push([e.at,major(e.major).name+' · '+e.decision,e.by,e.reason]);
  if(o)for(const [key,label,by] of [['approved','Offer approved',o.approvedBy],['issued','Offer issued',o.issuedBy],['responded',o.status,a.name],['expired','Expired','System'],['applied','Scholarship applied',o.appliedBy]])if(o[key])events.push([o[key],label,by||'Admissions team']);
  return events.sort((a,b)=>b[0].localeCompare(a[0])).map(([d,t,by,reason])=>row(t,dateStr(d,true)+' · '+by+(reason?' · '+reason:''))).join('')||empty('No changes recorded.');
 }
@@ -135,7 +136,7 @@ function decide(a){
  case 'UnderReview':
    main=verified(a)?`<form data-form="schedule" class="stack">${input('when','Interview date and time',addDays(now(),1).slice(0,16),'datetime-local','required')}${submit('Pass form & schedule interview')}</form>`:`<p>Verify all documents and references to pass the form review.</p>${button('Review evidence','caseTab:evidence','shield','btn primary')}`;break;
  case 'Interview':
-   if(a.outcome==='Pass')return awardForm(a);
+   if(a.outcome==='Pass')return evaluateForm(a);
    main=badge('Verified','Form passed')+kv('Interview',dateStr(a.when,true))+(a.when<=now()?`<form data-form="result" class="stack">${selectField('result','Outcome',[['','Choose outcome'],'Pass','Fail',...(!a.outcome?['Waitlist']:[])],'','required')}${submit('Record outcome')}</form>`:'<p>Record the outcome after the interview starts.</p>'+(demo?button('Advance demo to interview','advance:'+a.id,'clock'):''));break;
  default:main=badge(a.status)+'<p>This application is closed.</p>';
  }
@@ -146,10 +147,23 @@ function decide(a){
  }
  return '<div class="stack">'+main+'<div>'+extra+'</div></div>';
 }
-function awardForm(a,id=a.prefs[0]){
+// Ranked majors are evaluated in order; the first eligible one moves on to the scholarship terms.
+function evaluateForm(a){
+ const done=a.evaluations||[],chosen=done.find(e=>e.decision==='Eligible');
+ if(chosen)return awardForm(a,chosen.major);
+ const n=done.length,id=a.prefs[n];
+ return `<form data-form="evaluate" class="stack">
+ ${done.map((e,i)=>row((i+1)+'. '+major(e.major).name,e.reason,badge('Rejected',e.decision))).join('')}
+ <input type="hidden" name="major" value="${id}">${kv('Preference '+(n+1)+' of '+a.prefs.length,major(id).name)}
+ ${selectField('decision','Admission decision',[['','Choose decision'],'Eligible','Ineligible'],'','required')}
+ ${area('reason','Decision reason','','required maxlength="500"')}
+ <p class="hint">This decision is final. ${n+1<a.prefs.length?'If ineligible, the next preference is evaluated.':'If ineligible, the application is rejected.'}</p>
+ <div class="between">${button('Reject application','reject','','btn danger')}${submit('Record decision')}</div></form>`;
+}
+function awardForm(a,id){
  const list=db.scholarships.filter(s=>s.status==='Active'),merits=list.filter(s=>s.category==='MeritBased');
  return `<form data-form="approve" class="stack">
- ${selectField('major','Admitted preference',a.prefs.map((m,i)=>[m,(i+1)+'. '+major(m).name]),id,'id="admitMajor"')}
+ <input type="hidden" name="major" value="${id}">${kv('Admitted preference',(a.prefs.indexOf(id)+1)+'. '+major(id).name)}
  <label>Merit award<select name="merit" id="merit"><option value="0">Default tuition subsidy · 35%</option>${merits.map(s=>{const why=qualification(s,a,id);return `<option value="${s.id}" ${why?'disabled':''}>${esc(s.name)} · ${s.rate}%${why?' — '+esc(why):''}</option>`}).join('')}</select></label>
  <div><h3>Recommended encouragement scholarships</h3><p class="hint">Check the evidence, including graduation for Vinschool, before confirming eligibility.</p>
  ${list.filter(s=>s.category==='SpecialEncouragement').map(s=>{const why=qualification(s,a,id);return `<label class="item inline"><input type="checkbox" name="awards" value="${s.id}" ${why?'disabled':''}><span>${esc(s.name)} · +${s.rate}%<br><small>${esc(why||s.criteria)}</small></span></label>`}).join('')}</div>

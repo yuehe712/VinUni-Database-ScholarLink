@@ -265,6 +265,16 @@ def cases(db, config, user, aid=None):
             bind,
         ):
             lookup[h.pop("ApplicationID")]["history"].append(h)
+        for e in rows(
+            db,
+            """SELECT f.ApplicationID,f.MajorID major,f.EvaluationStatus decision,f.EvaluationReason reason,f.EvaluatedAt AS `at`,u.FullName AS `by`"""
+            + join
+            + " JOIN application_preference f ON f.ApplicationID=a.ApplicationID JOIN user u ON u.UserID=f.EvaluatedBy WHERE "
+            + scope
+            + " ORDER BY f.PreferenceRank",
+            bind,
+        ):
+            lookup[e.pop("ApplicationID")].setdefault("evaluations", []).append(e)
     else:
         for a in result:
             if a["status"] in ("Rejected", "Withdrawn"):

@@ -40585,6 +40585,15 @@ INSERT INTO `award_slot` (ScholarshipAwardID, SlotAllocationID) VALUES
 (499, 30),
 (510, 32);
 
+-- BR20: each approved offer implies its preference was eligible and every higher rank was not.
+UPDATE application_preference f
+JOIN admission_offer o ON o.ApplicationID=f.ApplicationID
+JOIN application_preference s ON s.PreferenceID=o.PreferenceID
+SET f.EvaluationStatus=IF(f.PreferenceID=s.PreferenceID,'Eligible','Ineligible'),
+    f.EvaluationReason=IF(f.PreferenceID=s.PreferenceID,'Meets the admission requirements of this major','Does not meet the admission requirements of this major'),
+    f.EvaluatedBy=o.ApprovedBy, f.EvaluatedAt=o.ApprovedAt
+WHERE f.PreferenceRank<=s.PreferenceRank;
+
 -- No password reset tokens or security events in a clean seed. Use live synthetic actions to test them.
 COMMIT;
 SET SESSION block_encryption_mode=@sl_seed_previous_mode;
