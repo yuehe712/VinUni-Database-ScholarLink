@@ -175,12 +175,24 @@ CREATE TABLE `application_preference` (
     ApplicationID INT NOT NULL,
     MajorID INT NOT NULL,
     PreferenceRank TINYINT NOT NULL,
+    -- BR20: decisions are separate from the applicant's immutable submitted ranks.
+    EvaluationStatus ENUM('Pending','Eligible','Ineligible') NOT NULL DEFAULT 'Pending',
+    EvaluationReason VARCHAR(500) NULL,
+    EvaluatedBy INT NULL,
+    EvaluatedAt DATETIME NULL,
     CONSTRAINT fk_application_preference_ApplicationID FOREIGN KEY (ApplicationID) REFERENCES `application` (ApplicationID),
     CONSTRAINT fk_application_preference_MajorID FOREIGN KEY (MajorID) REFERENCES `major` (MajorID),
     CONSTRAINT uk_application_preference_1 UNIQUE (ApplicationID, MajorID),
     CONSTRAINT uk_application_preference_2 UNIQUE (ApplicationID, PreferenceRank),
     CONSTRAINT uk_application_preference_3 UNIQUE (PreferenceID, ApplicationID),
-    CONSTRAINT ck_application_preference_1 CHECK (PreferenceRank BETWEEN 1 AND 3)
+    CONSTRAINT fk_application_preference_EvaluatedBy FOREIGN KEY (EvaluatedBy) REFERENCES `administrator` (UserID),
+    CONSTRAINT ck_application_preference_1 CHECK (PreferenceRank BETWEEN 1 AND 3),
+    CONSTRAINT ck_application_preference_evaluation CHECK (
+        (EvaluationStatus='Pending' AND EvaluationReason IS NULL AND EvaluatedBy IS NULL AND EvaluatedAt IS NULL)
+        OR
+        (EvaluationStatus IN ('Eligible','Ineligible') AND EvaluationReason IS NOT NULL
+            AND TRIM(EvaluationReason)<>'' AND EvaluatedBy IS NOT NULL AND EvaluatedAt IS NOT NULL)
+    )
 ) ENGINE=InnoDB;
 
 CREATE TABLE `interview` (
