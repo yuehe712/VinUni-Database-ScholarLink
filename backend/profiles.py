@@ -164,7 +164,7 @@ def complete(value):
 
     required(
         p,
-        "name email phone gender currentCountry currentProvinceOrCity currentWardOrCommune currentStreetAddress permanentCountry permanentProvinceOrCity permanentWardOrCommune permanentStreetAddress ethnicity school city country curriculum",
+        "name email phone gender currentCountry currentProvinceOrCity currentStreetAddress permanentCountry permanentProvinceOrCity permanentStreetAddress school city country curriculum",
     )
     need(p.get("essay"), "Write your personal statement.")
     phone(p["phone"])

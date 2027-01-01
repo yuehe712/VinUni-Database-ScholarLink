@@ -229,7 +229,7 @@ class Auth:
                 return False
             need(operation == "login")
             pw = password(data.get("password"), 1)
-            # NFR01: count attempts by account and by request origin. A success never resets the origin.
+            # NFR01: count attempts by account and by request origin. A success only gives back its own origin attempt.
             by_account = bucket(db, "login:" + email, 5)
             by_origin = bucket(db, "login-ip:" + (request.remote_addr or "local"), 30)
             allowed = by_account and by_origin
@@ -264,6 +264,11 @@ class Auth:
                 db,
                 "DELETE FROM web_attempt WHERE Bucket=%s",
                 (digest("login:" + email),),
+            )
+            write(
+                db,
+                "UPDATE web_attempt SET Attempts=Attempts-1 WHERE Bucket=%s",
+                (digest("login-ip:" + (request.remote_addr or "local")),),
             )
             if session.get("sid"):
                 write(

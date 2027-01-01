@@ -57,7 +57,7 @@ const fieldsFilled=(x,keys)=>keys.every(k=>String(x?.[k]??'').trim());
 const blankProfile=(u)=>({name:u.name,email:u.email,guardians:[{}],grades:[{grade:'12',term:'1',scale:'10'}],activities:[],honors:[],tests:[],refs:[],docs:[]});
 function issues(a){
   const p=a.profile, errs=[], add=(i,msg)=>errs.push({i,msg});
-  if(!fieldsFilled(p,['name','phone','gender','currentCountry','currentProvinceOrCity','currentWardOrCommune','currentStreetAddress','permanentCountry','permanentProvinceOrCity','permanentWardOrCommune','permanentStreetAddress','ethnicity'])||!validEmail(p.email)) add(0,'Complete personal details and enter a valid email.');
+  if(!fieldsFilled(p,['name','phone','gender','currentCountry','currentProvinceOrCity','currentStreetAddress','permanentCountry','permanentProvinceOrCity','permanentStreetAddress'])||!validEmail(p.email)) add(0,'Complete personal details and enter a valid email.');
   if(!demo&&!p.identity?.trim())add(0,'Enter your identification ID.');
   if(p.identity&&new TextEncoder().encode(p.identity.trim().toUpperCase()).length>64)add(0,'The ID must fit within 64 bytes.');
   if(p.phone&&!validPhone(p.phone))add(0,'Enter a phone number with digits only, up to 15.');
