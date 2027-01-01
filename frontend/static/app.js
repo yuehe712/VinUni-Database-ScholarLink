@@ -247,7 +247,9 @@ document.addEventListener('input',e=>{
 });
 document.addEventListener('change',e=>run(async()=>{
  const t=e.target;
- if(t.id==='intake'){casePositions.clear();period=+t.value;filters={};pageNum=1;part=0;draft=null;render();return}
+ if(t.id==='intake'){
+  if(draft&&JSON.stringify(draft)!==JSON.stringify(mine())&&!confirm('You have unsaved changes. Switch intake without saving?')){t.value=period;return}
+  casePositions.clear();period=+t.value;filters={};pageNum=1;part=0;draft=null;render();return}
  if(t.id==='trendEnd'){
   if(!t.value){delete filters.trendEnd;render();return}
   if(!t.reportValidity())return;
