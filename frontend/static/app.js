@@ -118,8 +118,8 @@ async function authSubmit(k,v){
   }
  }
  authPage='login';render();
- if(k==='forgot'&&!demo&&!db.mailEnabled)dialog('Email recovery unavailable','<p>The local server has no email provider configured. Ask the project administrator to configure SMTP.</p>');
- else if(k==='forgot')dialog('Check your email','<p>If this address is registered, a single-use reset link will be available for 15 minutes.</p>'+(demo?'<div class="foot">'+button('Simulate opening reset link','auth:reset','mail')+'</div>':''));
+ if(k==='forgot'&&!demo&&!db.mailEnabled)dialog('Password reset is not available','<p>ScholarLink cannot send password reset emails right now. If you remember your password, go back and sign in. If not, please contact the Admissions Office for help.</p>');
+ else if(k==='forgot')dialog('Check your email','<p>If this address is registered, you will receive a single-use reset link that works for 15 minutes. If it does not arrive, check your spam folder.</p>'+(demo?'<div class="foot">'+button('Simulate opening reset link','auth:reset','mail')+'</div>':''));
  else toast(k==='reset'?'Password updated. Sign in again.':'Account created. Sign in to continue.');
 }
 async function testDigest(value){
@@ -171,6 +171,7 @@ async function handle(action){
    }else location.assign('./api/cases/'+id+'/files/'+encodeURIComponent(e.id));
    return;
  }
+ case 'ownFile':location.assign('./api/applications/'+v+'/documents/'+encodeURIComponent(z));return;
  case 'advance':if(demo){await change('advance',{at:activeCase().when,id},'Practice clock advanced')}return;
  case 'askApply':confirmAction('Record scholarship?','This records the agreed '+activeCase().offer.rate+'% scholarship once. It does not transfer money.','apply','Record scholarship');return;
  case 'askCancelApproval':confirmAction('Cancel this approval?','The approved terms are removed. You can then choose other terms or reject the application.','cancelApproval','Cancel approval',true);return;
@@ -265,9 +266,10 @@ document.addEventListener('change',e=>run(async()=>{
    $('#total').textContent=scholarshipRate([+f.get('merit'),...f.getAll('awards').map(Number)].filter(Boolean).map(scholarship))+'%';return;
  }
  if(t.id==='docType'){
-   const key=docLinks[t.value];$('#linkTo').innerHTML=key?draft.profile[key].map((x,i)=>`<label class="inline"><input type="checkbox" name="docLink" value="${i}">${esc(x.name||'Entry '+(i+1))}</label>`).join('')||'<small>Add a matching entry first.</small>':'';return;
+   if(t.value==='Other'){$('#linkTo').innerHTML='<label>Specify the document type<input id="docOther" maxlength="80" placeholder="For example, portfolio"></label>';$('#docOther').focus();return}
+   const key=docLinks[t.value];$('#linkTo').innerHTML=key?draft.profile[key].map((x,i)=>`<label class="inline"><input type="checkbox" name="docLink" value="${i}">${esc(entryName(x)||'Entry '+(i+1))}</label>`).join('')||'<small>Add a matching entry first.</small>':'';return;
  }
- if(t.id==='upload'){await uploadFile(t.files[0]);return}
+ if(t.id==='upload'){try{await uploadFile(t.files[0])}finally{t.value=''}return}
  if(t.closest('#editor')&&t.tagName==='SELECT')updateDraft(t);
 }));
 document.addEventListener('keydown',e=>{

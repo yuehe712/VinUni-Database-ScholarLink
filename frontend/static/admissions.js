@@ -107,7 +107,7 @@ function evidencePanel(a){
   let actions=badge(e.status);
   if(e.type!=='Reference')actions+=e.downloadable===0?'<small>Seed record · no file</small>':mini('file','document:'+e.id,'View evidence');
   if(a.status==='UnderReview'&&e.status==='Pending')actions+=button('Verify','verify:'+e.type+':'+e.id,'check','btn sm primary')+button('Reject','deny:'+e.type+':'+e.id,'','btn sm danger');
-  const info=[docTypes[e.type]||e.type,e.related?.join(', '),e.by,e.at?dateStr(e.at,true):'',e.reason].filter(Boolean).join(' · ');
+  const info=[docKind(e),e.related?.join(', '),e.by,e.at?dateStr(e.at,true):'',e.reason].filter(Boolean).join(' · ');
   return row(e.name,info,actions);
  }).join('')||empty('No submitted evidence.');
 }

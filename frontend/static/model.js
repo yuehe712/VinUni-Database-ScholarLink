@@ -27,6 +27,10 @@ function dateStr(s,time=false) {
 }
 function ensure(ok,msg) { if(!ok) throw Error(msg) }
 const testNames=['IELTS','TOEFL','SAT','ACT'];
+// A draft keeps the name of any other test in its own field.
+const entryName=x=>x?.name==='Other'&&x.other?.trim()||x?.name;
+const validPhone=s=>/^\+?\d{1,15}$/.test(s||'');
+const validScale=x=>!x.scale||/^\d{1,5}(\.\d{1,2})?$/.test(x.scale)&&+x.scale>0&&!(+x.score>+x.scale);
 const statuses=['Submitted','UnderReview','Interview','Offered','Rejected','Withdrawn'];
 const demo=document.documentElement.dataset.mode==='demo';
 let db, me, period=null, page='overview', part=0, filters={}, focusID=null, drawerTab='', catalogueTab='majors', group='Monthly', pageNum=1;
@@ -54,15 +58,19 @@ const blankProfile=(u)=>({name:u.name,email:u.email,guardians:[{}],grades:[{grad
 function issues(a){
   const p=a.profile, errs=[], add=(i,msg)=>errs.push({i,msg});
   if(!fieldsFilled(p,['name','phone','gender','currentCountry','currentProvinceOrCity','currentWardOrCommune','currentStreetAddress','permanentCountry','permanentProvinceOrCity','permanentWardOrCommune','permanentStreetAddress','ethnicity'])||!validEmail(p.email)) add(0,'Complete personal details and enter a valid email.');
-  if(!demo&&!p.identityMask&&!p.identity?.trim())add(0,'Enter a synthetic national ID or passport number.');
+  if(!demo&&!p.identity?.trim())add(0,'Enter your identification ID.');
   if(p.identity&&new TextEncoder().encode(p.identity.trim().toUpperCase()).length>64)add(0,'The ID must fit within 64 bytes.');
+  if(p.phone&&!validPhone(p.phone))add(0,'Enter a phone number with digits only, up to 15.');
+  for(const [i,key] of [[1,'guardians'],[4,'refs']])if(p[key].some(x=>x.phone&&!validPhone(x.phone)))add(i,(i===1?'Guardian':'Referee')+' phone numbers can have digits only, up to 15.');
   if(!p.guardians.length||p.guardians.length>2||p.guardians.some(g=>!fieldsFilled(g,['name','phone','relation','job','employee'])||!validEmail(g.email)||(g.employee==='Yes'&&!g.company?.trim()))) add(1,'Complete each guardian’s contact and employment details.');
   if(!fieldsFilled(p,['school','city','country','curriculum']))add(2,'Complete your school and curriculum.');
   if(!p.grades.length||p.grades.some(g=>!fieldsFilled(g,['grade','term','gpa','scale'])||!(+g.gpa>=0&&+g.gpa<=+g.scale&&+g.scale>0&&+g.scale<=99.99))||new Set(p.grades.map(g=>g.grade+'-'+g.term)).size!==p.grades.length)add(2,'Enter a valid GPA for each distinct grade and semester.');
   if(p.activities.some(x=>!fieldsFilled(x,['name','org','role','start'])||(x.end&&x.end<x.start)))add(3,'Check your activity details and dates.');
   if(p.honors.some(x=>!fieldsFilled(x,['name','org','date','level'])))add(3,'Complete your awards.');
-  if(p.tests.some(x=>!fieldsFilled(x,['name','score','date'])||!testNames.includes(x.name)||(x.expiry&&x.expiry<x.date)))add(3,'Choose IELTS, TOEFL, SAT or ACT, then check scores and expiry dates.');
-  if(words(p.essay)>400)add(4,'Limit the optional personal statement to 400 words.');
+  if(p.tests.some(x=>!fieldsFilled(x,['name','score','date'])||![...testNames,'Other'].includes(x.name)||(x.name==='Other'&&!x.other?.trim())||(x.expiry&&x.expiry<x.date)))add(3,'Complete each test name, score and date, then check the expiry date.');
+  if(p.tests.some(x=>!validScale(x)))add(3,'Enter a score scale above 0 that is not lower than the score.');
+  if(!words(p.essay))add(4,'Write your personal statement.');
+  if(words(p.essay)>400)add(4,'Limit the personal statement to 400 words.');
   if(p.refs.some(x=>!fieldsFilled(x,['name','org','position','relation'])||!validEmail(x.email)))add(4,'Complete each referee’s details.');
   for(const [type,label] of [['IdentityDocument','identity document'],['CV','CV']])if(count(p.docs,d=>d.type===type)!==1)add(5,'Attach exactly one '+label+'.');
   if(p.activities.some((_,i)=>!p.docs.some(d=>d.type==='ActivityProof'&&d.links?.includes(i))))add(5,'Attach proof for each activity.');

@@ -2,7 +2,8 @@
 const sections=['Personal details','Guardians','Education','Activities & awards','Essay & references','Documents','Major preferences','Review & submit'];
 let draft;
 const uploadMB = Number(document.documentElement.dataset.uploadMb) || 5;
-const docTypes={IdentityDocument:'Identity document',Transcript:'Transcript',CV:'CV',ActivityProof:'Activity evidence',Certificate:'Award certificate',TestScore:'Test score report'};
+const docTypes={IdentityDocument:'Identity document',Transcript:'Transcript',CV:'CV',ActivityProof:'Activity evidence',Certificate:'Award certificate',TestScore:'Test score report',Other:'Other'};
+const docKind=d=>d.type==='Other'&&d.other||docTypes[d.type]||d.type;
 const docLinks={ActivityProof:'activities',Certificate:'honors',TestScore:'tests'};
 function campus(){
  // The two wings share the same windows and stepped roofline.
@@ -49,12 +50,13 @@ function progressCard(a){
  return block('Application progress',`<div class="pad stack">${ix<0?row(titleOf(a.status),a.history?.[a.history.length-1]?.reason||'This application is closed.'):states.map(([s,n],i)=>row(n,s==='Interview'&&a.when?'Form passed · '+dateStr(a.when,true):'',i<ix?badge('Verified','Complete'):i===ix?badge(labelStatus(a)):badge('Upcoming'))).join('')}
  <div>${a.status==='Offered'?button('View offer','go:offer','mail','btn primary'):ix>=0?button('Withdraw application','askWithdraw','','btn danger'):''}</div></div>`,'');
 }
+const fileButton=(a,d)=>button('View file','ownFile:'+a.id+':'+d.key,'file','textbtn');
 function profileSummary(a){
  const p=a.profile;
- const fieldPairs=[['Full name',p.name],...(p.identityMask?[['Synthetic ID',p.identityMask]]:[]),['Email',p.email],['Preferred name',p.preferred],['Gender',p.gender],['Phone',p.phone],['Ethnicity',p.ethnicity],['Religion',p.religion],...['current','permanent'].map(k=>[k==='current'?'Current address':'Permanent address',['StreetAddress','WardOrCommune','ProvinceOrCity','Country'].map(t=>p[k+t]).filter(Boolean).join(', ')]),['High school',[p.school,p.city,p.country].filter(Boolean).join(', ')],['Curriculum',p.curriculum]];
+ const fieldPairs=[['Full name',p.name],...(p.identity||p.identityMask?[['Identification ID',p.identity||p.identityMask]]:[]),['Email',p.email],['Preferred name',p.preferred],['Gender',p.gender],['Phone',p.phone],['Ethnicity',p.ethnicity],['Religion',p.religion],...['current','permanent'].map(k=>[k==='current'?'Current address':'Permanent address',['StreetAddress','WardOrCommune','ProvinceOrCity','Country'].map(t=>p[k+t]).filter(Boolean).join(', ')]),['High school',[p.school,p.city,p.country].filter(Boolean).join(', ')],['Curriculum',p.curriculum]];
  return `<div class="stack"><div>${a.prefs.map((id,i)=>row((i+1)+'. '+major(id).name,college(major(id).college).code)).join('')}</div>
  <div class="grid">${fieldPairs.map(x=>kv(...x)).join('')}</div>
- ${[['Guardians','guardians'],['Academic records','grades'],['Activities','activities'],['Awards','honors'],['Test scores','tests'],['References','refs'],['Documents','docs']].map(([n,k])=>p[k]?.length?`<div><h3>${n}</h3>${p[k].map(x=>row(x.name||(k==='grades'?'Grade '+x.grade+' · Semester '+x.term:n),k==='grades'?x.gpa+' / '+x.scale:k==='docs'?docTypes[x.type]:Object.entries(x).filter(([key,v])=>!['id','name','file','key','link'].includes(key)&&v).map(([key,v])=>key+': '+v).join(' · '))).join('')}</div>`:'').join('')}
+ ${[['Guardians','guardians'],['Academic records','grades'],['Activities','activities'],['Awards','honors'],['Test scores','tests'],['References','refs'],['Documents','docs']].map(([n,k])=>p[k]?.length?`<div><h3>${n}</h3>${p[k].map(x=>row(entryName(x)||(k==='grades'?'Grade '+x.grade+' · Semester '+x.term:n),k==='grades'?x.gpa+' / '+x.scale:k==='docs'?docKind(x):Object.entries(x).filter(([key,v])=>!['id','name','other','file','key','link'].includes(key)&&v).map(([key,v])=>key+': '+v).join(' · '),k==='docs'&&x.key&&!admin()?fileButton(a,x):'')).join('')}</div>`:'').join('')}
  ${kv('Personal statement',p.essay)}</div>`;
 }
 function repeating(p,key,label,renderItem,limit=Infinity,min=0){
@@ -65,10 +67,11 @@ function repeating(p,key,label,renderItem,limit=Infinity,min=0){
  const select=(k,t,list)=>selectField(path(k),t,[['','Select…'],...list],x[k]);
  return `<div class="subcard stack"><div class="between"><b>${key==='guardians'?(i?'Secondary':'Primary')+' guardian':'Entry '+(i+1)}</b>${i>=min?button('Remove','remove:'+key+':'+i,'close','textbtn'):''}</div><div class="grid">${renderItem(field,select,x,path)}</div></div>`}).join('')}</section>`;
 }
-function docEditor(p){
- return `<div class="stack"><p>Attach exactly one ID document and one CV. Each activity needs proof. One file may support several entries. Transcripts, award certificates and test reports are optional. Use synthetic PDF, JPEG or PNG files only (up to ${uploadMB} MB each).</p>
+function docEditor(a){
+ const p=a.profile;
+ return `<div class="stack"><p>Attach exactly one ID document and one CV. Each activity needs proof. One file may support several entries. Transcripts, award certificates, test reports and other documents are optional. Use synthetic PDF, JPEG or PNG files only (up to ${uploadMB} MB each).</p>
  ${demo?'<div class="callout">Practice mode keeps file contents in this tab. Only the file names and links survive a reload.</div>':''}
- <div>${p.docs.map((d,i)=>row(d.name,docTypes[d.type]+(d.links?.length?' · '+d.links.map(j=>p[docLinks[d.type]]?.[j]?.name).join(', '):''),mini('close','remove:docs:'+i,'Remove document'))).join('')}</div>
+ <div>${p.docs.map((d,i)=>row(d.name,docKind(d)+(d.links?.length?' · '+d.links.map(j=>entryName(p[docLinks[d.type]]?.[j])).join(', '):''),(demo?'':fileButton(a,d))+mini('close','remove:docs:'+i,'Remove document'))).join('')}</div>
  <div class="grid">${selectField('docType','Document type',Object.entries(docTypes),'IdentityDocument','id="docType"')}<div id="linkTo"></div></div>
  <label>Choose a file<input id="upload" type="file" accept=".pdf,.jpg,.jpeg,.png"></label></div>`;
 }
@@ -78,12 +81,24 @@ function prefsEditor(a){
 
  ${[0,1,2].map(i=>selectField('pref.'+i,'Choice '+(i+1)+(i?' (optional)':''),[['','Select a major'],...list.filter(m=>m.id===a.prefs[i]||!a.prefs.includes(m.id)).map(m=>[m.id,college(m.college).code+' · '+m.name])],a.prefs[i],i>a.prefs.length?'disabled':'')).join('')}`;
 }
+// Vietnam has full lists. Other countries accept a typed province and ward.
+// A value saved before these lists existed stays selectable.
+function placeSelect(name,label,list,value,attr=''){
+ return selectField(name,label,[['','Select…'],...(value&&!list.includes(value)?[value]:[]),...list],value,attr);
+}
+function placeFields(p,f,country,province,ward){
+ const vietnam=p[country]==='Vietnam',wards=vietnam&&vietnamPlaces[p[province]];
+ return placeSelect(country,'Country',countryNames,p[country])+
+ (vietnam||!p[country]?placeSelect(province,'Province or city',vietnam?Object.keys(vietnamPlaces):[],p[province],vietnam?'':'disabled'):f(province,'Province or city','text','maxlength="'+(ward?100:80)+'"'))+
+ (!ward?'':wards||!p[province]&&(vietnam||!p[country])?placeSelect(ward,'Ward or commune',wards||[],p[ward],wards?'':'disabled'):f(ward,'Ward or commune','text','maxlength="100"'));
+}
+const placeChildren=name=>({country:['city'],currentCountry:['currentProvinceOrCity','currentWardOrCommune'],permanentCountry:['permanentProvinceOrCity','permanentWardOrCommune'],currentProvinceOrCity:['currentWardOrCommune'],permanentProvinceOrCity:['permanentWardOrCommune']})[name];
+const phoneAttr='maxlength="16" inputmode="tel" placeholder="Up to 15 digits"';
 function addresses(p,f,a){
  const previous=db.apps.filter(x=>x.submitted&&byId(db.periods,x.period)?.start<current().start)
   .sort((a,b)=>b.submitted.localeCompare(a.submitted))[0];
  const copy=previous&&!a.revision&&!p.phone?button('Copy profile from '+byId(db.periods,previous.period).name,'copyPrompt:'+previous.id):'';
- const fields=[['Country','Country',60],['ProvinceOrCity','Province or city',100],['WardOrCommune','Ward or commune',100],['StreetAddress','Street and house number',255]];
- const address=k=>'<div class="grid">'+fields.map(([suffix,label,max])=>f(k+suffix,label,'text','maxlength="'+max+'"')).join('')+'</div>';
+ const address=k=>'<div class="grid">'+placeFields(p,f,k+'Country',k+'ProvinceOrCity',k+'WardOrCommune')+f(k+'StreetAddress','Street and house number','text','maxlength="255"')+'</div>';
  return copy+'<h3>Current address</h3>'+address('current')+'<div class="between"><h3>Permanent address</h3>'+button('Same as current address','sameAddress','','textbtn')+'</div>'+address('permanent');
 }
 function formPage(a){
@@ -92,14 +107,14 @@ function formPage(a){
  // Submitted cases show this ID, so it cannot change in a later draft.
  const locked=!!p.identityMask&&db.apps.some(x=>x.submitted);
  switch(part){
- case 0:return '<div class="grid">'+f('name','Account name','text','readonly')+f('preferred','Preferred name (optional)')+f('email','Account email','email','readonly')+f('phone','Phone number','tel')+selectField('gender','Gender',[['','Select…'],'Female','Male','Other','Undisclosed'],p.gender)+f('ethnicity','Ethnicity')+f('religion','Religion (optional)')+f('identity','Synthetic ID or passport'+(locked?' (locked after submission)':'')+(p.identityMask?' · saved '+p.identityMask:''),'password','maxlength="64" autocomplete="off" placeholder="Synthetic data only"'+(locked?' disabled':''))+'</div>'+addresses(p,f,a);
- case 1:return repeat('guardians','Parents and guardians',(f,s,x)=>f('name','Full name')+f('relation','Relationship')+f('email','Email','email')+f('phone','Phone number','tel')+f('job','Job role')+s('employee','Vingroup employee',['No','Yes'])+(x.employee==='Yes'?f('company','Vingroup institution'):''),2,1);
- case 2:return '<div class="grid">'+f('school','High school')+f('country','Country')+f('city','City')+f('curriculum','Curriculum')+'</div>'+repeat('grades','Academic records',(f,s)=>s('grade','Grade',[9,10,11,12])+s('term','Semester',[1,2])+f('gpa','GPA','number','min="0" step=".01"')+f('scale','GPA scale','number','min=".01" max="99.99" step=".01"'),Infinity,1);
+ case 0:return '<div class="grid">'+f('name','Account name','text','readonly')+f('preferred','Preferred name (optional)')+f('email','Account email','email','readonly')+f('phone','Phone number','tel',phoneAttr)+selectField('gender','Gender',[['','Select…'],'Female','Male','Other','Undisclosed'],p.gender)+f('ethnicity','Ethnicity')+f('religion','Religion (optional)')+f('identity','Identification ID (Citizen Identity ID, Passport, other)'+(locked?' (locked after submission)':''),'text','maxlength="64" autocomplete="off" placeholder="Synthetic data only"'+(locked?' disabled':''))+'</div>'+addresses(p,f,a);
+ case 1:return repeat('guardians','Parents and guardians',(f,s,x)=>f('name','Full name')+f('relation','Relationship')+f('email','Email','email')+f('phone','Phone number','tel',phoneAttr)+f('job','Job role')+s('employee','Vingroup employee',['No','Yes'])+(x.employee==='Yes'?f('company','Vingroup institution'):''),2,1);
+ case 2:return '<div class="grid">'+f('school','High school')+placeFields(p,f,'country','city')+f('curriculum','Curriculum')+'</div>'+repeat('grades','Academic records',(f,s)=>s('grade','Grade',[9,10,11,12])+s('term','Semester',[1,2])+f('gpa','GPA','number','min="0" step=".01"')+f('scale','GPA scale','number','min=".01" max="99.99" step=".01"'),Infinity,1);
  case 3:return repeat('activities','Extracurricular activities',(f,s,x,path)=>f('name','Activity')+f('org','Organization')+f('role','Role')+f('start','Start date','date')+f('end','End date (optional)','date')+area(path('description'),'Description',x.description)+area(path('achievements'),'Achievements',x.achievements))+
  repeat('honors','Awards and honors',(f,s,x,path)=>f('name','Award name')+f('org','Issuer')+f('date','Date received','date')+s('level','Level',['School','District','Provincial','National','International'])+area(path('description'),'Significance',x.description))+
- repeat('tests','Test results',(f,s)=>s('name','Test',testNames)+f('score','Score or level')+f('date','Obtained','date')+f('expiry','Expiry (optional)','date'));
- case 4:return area('essay','Personal statement (optional)',p.essay,'id="essay" placeholder="Describe your achievements, long-term commitments and aspirations."')+'<small id="wordcount">'+words(p.essay)+' / 400 words</small>'+repeat('refs','References',(f)=>f('name','Full name')+f('org','Organization')+f('position','Position')+f('relation','Relationship')+f('email','Email','email')+f('phone','Phone (optional)','tel'));
- case 5:return docEditor(p);
+ repeat('tests','Standardized test results',(f,s,x)=>s('name','Test',[...testNames,'Other'])+(x.name==='Other'?f('other','Test name','text','maxlength="80"'):'')+f('score','Score or level','text','maxlength="20"')+f('scale','Score scale (optional)','number','min=".01" max="99999.99" step=".01" placeholder="For example 9 or 1600"')+f('date','Obtained','date')+f('expiry','Expiry (optional)','date'));
+ case 4:return area('essay','Personal statement',p.essay,'id="essay" placeholder="Describe your achievements, long-term commitments and aspirations."')+'<small id="wordcount">'+words(p.essay)+' / 400 words</small>'+repeat('refs','References',(f)=>f('name','Full name')+f('org','Organization')+f('position','Position')+f('relation','Relationship')+f('email','Email','email')+f('phone','Phone (optional)','tel',phoneAttr));
+ case 5:return docEditor(a);
  case 6:return prefsEditor(a);
  case 7:return (issues(a).length?'<div class="stack callout"><b>Before you submit</b>'+issues(a).map(x=>button(x.msg,'part:'+x.i,'right','textbtn')).join('')+'</div>':'<div class="callout">Your application is ready for review. Submission will lock your profile and preferences.</div>')+profileSummary(a);
  }
@@ -117,6 +132,8 @@ function updateDraft(el){
  if(k==='pref'){draft.prefs[+i]=+el.value;draft.prefs=draft.prefs.filter(Boolean);render();return}
 
  if(key)draft.profile[k][+i][key]=el.value;else draft.profile[k]=el.value;
+ if(k==='tests'&&key==='name'){if(el.value!=='Other')draft.profile.tests[+i].other='';render()}
+ if(!key&&el.tagName==='SELECT'&&placeChildren(k)){for(const child of placeChildren(k))draft.profile[child]='';render();$('[name="'+k+'"]').focus()}
  if(key==='employee'){if(el.value!=='Yes')draft.profile.guardians[+i].company='';render()}
  if(k==='essay')$('#wordcount').textContent=words(el.value)+' / 400 words';
 }
@@ -131,6 +148,8 @@ async function uploadFile(file){
  ensure(['application/pdf','image/jpeg','image/png'].includes(file.type)&&file.size<=uploadMB*1024*1024&&file.size>0,`Use a non-empty PDF, JPEG or PNG up to ${uploadMB} MB.`);
  const type=$('#docType').value,k=docLinks[type],links=k?[...document.querySelectorAll('input[name=docLink]:checked')].map(x=>Number(x.value)):[];
  ensure(!k||links.length&&links.every(i=>draft.profile[k][i]),'Select one or more matching records first.');
+ const other=type==='Other'?$('#docOther').value.trim():'';
+ ensure(type!=='Other'||other,'Enter the type of this document first.');
  let key;
  if(demo){key=Date.now()+'-'+draft.profile.docs.length;demoFiles.set(key,file)}
  else{
@@ -139,5 +158,5 @@ async function uploadFile(file){
    ensure(r.status!==413,`Choose a file up to ${uploadMB} MB.`);
    const result=await r.json();ensure(r.ok,result.message||'The file could not be uploaded.');key=result.key;
  }
- draft.profile.docs.push({key,type,name:file.name,links});render();toast('File added. Save your draft to keep this entry.');
+ draft.profile.docs.push({key,type,name:file.name,links,...(other?{other}:{})});render();toast('File added. Save your draft to keep this entry.');
 }
